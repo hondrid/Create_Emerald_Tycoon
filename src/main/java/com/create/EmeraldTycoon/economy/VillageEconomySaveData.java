@@ -1,0 +1,256 @@
+package com.create.EmeraldTycoon.economy;
+
+import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.saveddata.SavedData;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+public class VillageEconomySaveData extends SavedData {
+    public static final String DATA_NAME = EmeraldTycoonMain.MODID + "_village_economy";
+
+    public record PendingBellRebind(UUID villageId, BlockPos originPos, int brokenOnDay) {
+        public boolean isExpired(int currentDay, int graceDays) {
+            return (currentDay - brokenOnDay) > graceDays;
+        }
+    }
+
+    private final Map<UUID, VillageEconomy> economies = new HashMap<>();
+    private final Map<BlockPos, UUID> bellToVillageId = new HashMap<>();
+    private final List<PendingBellRebind> pendingRebinds = new ArrayList<>();
+    private final Set<BlockPos> marketPositions = new HashSet<>();
+
+    public VillageEconomySaveData() {}
+
+    public static VillageEconomySaveData get(Level level) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            throw new IllegalStateException("VillageEconomySaveData can only be accessed on a ServerLevel");
+        }
+        ServerLevel overworld = serverLevel.getServer().getLevel(Level.OVERWORLD);
+        if (overworld == null) {
+            overworld = serverLevel;
+        }
+        return overworld.getDataStorage().computeIfAbsent(
+                new Factory<>(VillageEconomySaveData::new, VillageEconomySaveData::load),
+                DATA_NAME
+        );
+    }
+
+    public void registerMarketPos(BlockPos marketPos) {
+        if (marketPositions.add(marketPos.immutable())) {
+            setDirty();
+        }
+    }
+
+    public void unregisterMarketPos(BlockPos marketPos) {
+        if (marketPositions.remove(marketPos.immutable())) {
+            setDirty();
+        }
+    }
+
+    public Set<BlockPos> getMarketPositions() {
+        return Collections.unmodifiableSet(marketPositions);
+    }
+
+    @Nullable
+    public VillageEconomy getEconomy(UUID villageId) {
+        return economies.get(villageId);
+    }
+
+    public VillageEconomy getOrCreateEconomy(UUID villageId, int currentDay) {
+        VillageEconomy existing = economies.get(villageId);
+        if (existing != null) {
+            return existing;
+        }
+        VillageEconomy created = new VillageEconomy(villageId, currentDay);
+        economies.put(villageId, created);
+        setDirty();
+        return created;
+    }
+
+    public void recordBellBroken(BlockPos brokenBellPos, int currentDay) {
+        BlockPos immutablePos = brokenBellPos.immutable();
+        pruneExpiredRebinds(currentDay);
+
+        UUID boundId = bellToVillageId.remove(immutablePos);
+        if (boundId != null) {
+            boolean alreadyPending = pendingRebinds.stream()
+                    .anyMatch(p -> p.villageId().equals(boundId));
+            if (!alreadyPending) {
+                pendingRebinds.add(new PendingBellRebind(boundId, immutablePos, currentDay));
+            }
+            setDirty();
+        }
+    }
+
+    public VillageEconomy getOrCreateForBell(BlockPos bellPos, int currentDay) {
+        BlockPos immutablePos = bellPos.immutable();
+        int graceDays = EmeraldTycoonConfig.BELL_GRACE_DAYS.get();
+        int relocationRadius = EmeraldTycoonConfig.BELL_RELOCATION_RADIUS.get();
+
+        boolean pruned = pruneExpiredRebinds(currentDay);
+
+        UUID existing = bellToVillageId.get(immutablePos);
+        if (existing != null) {
+            if (pruned) {
+                setDirty();
+            }
+            return getOrCreateEconomy(existing, currentDay);
+        }
+
+        double maxDistSq = (double) relocationRadius * (double) relocationRadius;
+        PendingBellRebind bestMatch = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (PendingBellRebind pending : pendingRebinds) {
+            double distSq = pending.originPos().distSqr(immutablePos);
+            if (distSq <= maxDistSq && distSq < bestDistSq) {
+                bestDistSq = distSq;
+                bestMatch = pending;
+            }
+        }
+
+        UUID targetId;
+        if (bestMatch != null) {
+            targetId = bestMatch.villageId();
+            pendingRebinds.remove(bestMatch);
+        } else {
+            targetId = UUID.randomUUID();
+        }
+
+        bellToVillageId.put(immutablePos, targetId);
+        setDirty();
+        return getOrCreateEconomy(targetId, currentDay);
+    }
+
+    public boolean pruneExpiredRebinds(int currentDay) {
+        int graceDays = EmeraldTycoonConfig.BELL_GRACE_DAYS.get();
+        boolean removed = false;
+        Iterator<PendingBellRebind> iterator = pendingRebinds.iterator();
+        while (iterator.hasNext()) {
+            PendingBellRebind entry = iterator.next();
+            if (entry.isExpired(currentDay, graceDays)) {
+                iterator.remove();
+                removed = true;
+            }
+        }
+        return removed;
+    }
+
+    @Nullable
+    public UUID getVillageIdForBell(BlockPos bellPos) {
+        return bellToVillageId.get(bellPos.immutable());
+    }
+
+    public Map<BlockPos, UUID> getBellMappings() {
+        return Collections.unmodifiableMap(bellToVillageId);
+    }
+
+    public List<PendingBellRebind> getPendingRebinds() {
+        return Collections.unmodifiableList(pendingRebinds);
+    }
+
+    public Map<UUID, VillageEconomy> getAllEconomies() {
+        return Collections.unmodifiableMap(economies);
+    }
+
+    public void markEconomyDirty() {
+        setDirty();
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+        ListTag villageList = new ListTag();
+        for (VillageEconomy economy : economies.values()) {
+            villageList.add(economy.save());
+        }
+        tag.put("Villages", villageList);
+
+        ListTag bellList = new ListTag();
+        for (Map.Entry<BlockPos, UUID> entry : bellToVillageId.entrySet()) {
+            CompoundTag bellEntry = new CompoundTag();
+            bellEntry.put("BellPos", NbtUtils.writeBlockPos(entry.getKey()));
+            bellEntry.putUUID("VillageId", entry.getValue());
+            bellList.add(bellEntry);
+        }
+        tag.put("BellBindings", bellList);
+
+        ListTag pendingList = new ListTag();
+        for (PendingBellRebind pending : pendingRebinds) {
+            CompoundTag pendingEntry = new CompoundTag();
+            pendingEntry.putUUID("VillageId", pending.villageId());
+            pendingEntry.put("OriginPos", NbtUtils.writeBlockPos(pending.originPos()));
+            pendingEntry.putInt("BrokenOnDay", pending.brokenOnDay());
+            pendingList.add(pendingEntry);
+        }
+        tag.put("PendingBellRebinds", pendingList);
+
+        ListTag marketList = new ListTag();
+        for (BlockPos marketPos : marketPositions) {
+            marketList.add(NbtUtils.writeBlockPos(marketPos));
+        }
+        tag.put("MarketPositions", marketList);
+
+        return tag;
+    }
+
+    public static VillageEconomySaveData load(CompoundTag tag, HolderLookup.Provider registries) {
+        VillageEconomySaveData data = new VillageEconomySaveData();
+
+        ListTag villageList = tag.getList("Villages", Tag.TAG_COMPOUND);
+        for (int i = 0; i < villageList.size(); i++) {
+            VillageEconomy economy = VillageEconomy.load(villageList.getCompound(i));
+            data.economies.put(economy.getVillageId(), economy);
+        }
+
+        ListTag bellList = tag.getList("BellBindings", Tag.TAG_COMPOUND);
+        for (int i = 0; i < bellList.size(); i++) {
+            CompoundTag bellEntry = bellList.getCompound(i);
+            BlockPos bellPos = NbtUtils.readBlockPos(bellEntry, "BellPos").orElse(null);
+            if (bellPos != null && bellEntry.hasUUID("VillageId")) {
+                data.bellToVillageId.put(bellPos.immutable(), bellEntry.getUUID("VillageId"));
+            }
+        }
+
+        ListTag pendingList = tag.getList("PendingBellRebinds", Tag.TAG_COMPOUND);
+        for (int i = 0; i < pendingList.size(); i++) {
+            CompoundTag pendingEntry = pendingList.getCompound(i);
+            BlockPos originPos = NbtUtils.readBlockPos(pendingEntry, "OriginPos").orElse(null);
+            if (originPos != null && pendingEntry.hasUUID("VillageId")) {
+                int brokenDay = pendingEntry.getInt("BrokenOnDay");
+                data.pendingRebinds.add(new PendingBellRebind(
+                        pendingEntry.getUUID("VillageId"),
+                        originPos.immutable(),
+                        brokenDay
+                ));
+            }
+        }
+
+        ListTag marketList = tag.getList("MarketPositions", Tag.TAG_INT_ARRAY);
+        for (int i = 0; i < marketList.size(); i++) {
+            int[] coords = marketList.getIntArray(i);
+            if (coords.length == 3) {
+                data.marketPositions.add(new BlockPos(coords[0], coords[1], coords[2]));
+            }
+        }
+
+        return data;
+    }
+}

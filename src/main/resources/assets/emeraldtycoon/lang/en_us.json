@@ -1,0 +1,11 @@
+{
+  "item.emeraldtycoon.emerald_fragment": "Emerald Fragment",
+  "item.emeraldtycoon.enchanted_emerald_block": "Enchanted Emerald Block",
+  "item.emeraldtycoon.compressed_emerald_block": "Compressed Emerald Block",
+  "item.emeraldtycoon.ece_block": "Enchanted Compressed Emerald Block",
+
+  "block.emeraldtycoon.general_market": "General Market",
+  "block.emeraldtycoon.input_block": "Market Input Block",
+  "block.emeraldtycoon.export_block": "Market Export Block"
+}
+

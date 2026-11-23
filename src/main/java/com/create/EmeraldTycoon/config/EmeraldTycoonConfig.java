@@ -1,0 +1,52 @@
+package com.create.EmeraldTycoon.config;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+public final class EmeraldTycoonConfig 
+{
+    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+
+    public static final ModConfigSpec.IntValue BELL_SEARCH_RADIUS = BUILDER
+            .comment("Radius in blocks around a General Market to search for the nearest Bell.")
+            .defineInRange("bellSearchRadius", 48, 8, 256);
+    
+    public static final ModConfigSpec.IntValue BELL_RELOCATION_RADIUS = BUILDER
+            .comment("Maximum distance in blocks from a broken Bell where placing a new Bell reclaims the old village UUID.")
+            .defineInRange("bellRelocationRadius", 24, 1, 128);
+
+    public static final ModConfigSpec.IntValue BELL_GRACE_DAYS = BUILDER
+            .comment("Number of in-game days after a Bell is broken during which a replacement Bell can rebind the original village UUID.")
+            .defineInRange("bellGraceDays", 7, 0, 365);
+
+    public static final ModConfigSpec.IntValue MARKET_LINK_RADIUS = BUILDER
+            .comment("Maximum block distance Input and Export blocks can link to a General Market.")
+            .defineInRange("marketLinkRadius", 24, 4, 128);
+
+    public static final ModConfigSpec.DoubleValue CENSUS_RADIUS = BUILDER
+            .comment("Radius in blocks around a General Market used to count villagers and professions.")
+            .defineInRange("censusRadius", 64.0, 16.0, 256.0);
+
+    public static final ModConfigSpec.IntValue MAX_CATCHUP_DAYS = BUILDER
+            .comment("Maximum number of in-game days simulated during a single lazy daily market check.")
+            .defineInRange("maxCatchupDays", 30, 1, 365);
+
+    public static final ModConfigSpec.DoubleValue EMPTY_STOCK_DEMAND_MULTIPLIER = BUILDER
+            .comment("Price demand multiplier when a village has 0 stock of an item (dead economy baseline).")
+            .defineInRange("emptyStockDemandMultiplier", 2.0, 1.0, 10.0);
+
+    public static final ModConfigSpec.DoubleValue OVERSUPPLY_FLOOR_MULTIPLIER = BUILDER
+            .comment("Minimum price multiplier when an item is heavily oversupplied.")
+            .defineInRange("oversupplyFloorMultiplier", 0.35, 0.05, 1.0);
+
+    public static final ModConfigSpec.DoubleValue EXPORT_SPREAD = BUILDER
+            .comment("Multiplier applied when exporting/buying items out of the village market.")
+            .defineInRange("exportSpread", 1.15, 0.5, 5.0);
+
+    public static final ModConfigSpec.DoubleValue INPUT_SPREAD = BUILDER
+            .comment("Multiplier applied when inputting/selling items into the village market.")
+            .defineInRange("inputSpread", 0.85, 0.1, 3.0);
+
+    public static final ModConfigSpec SPEC = BUILDER.build();
+
+    private EmeraldTycoonConfig() {}
+}
