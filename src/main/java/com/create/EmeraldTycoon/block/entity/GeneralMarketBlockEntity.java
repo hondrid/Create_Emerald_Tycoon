@@ -10,8 +10,8 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -19,108 +19,112 @@ import javax.annotation.Nullable;
 import java.util.UUID;
 
 public class GeneralMarketBlockEntity extends BlockEntity {
+    private static final int HOUSEKEEPING_INTERVAL_TICKS = 100; // Every 5 seconds
+
     @Nullable
     private UUID villageId;
     @Nullable
     private BlockPos linkedBellPos;
     private long localFallbackFragments = 0L;
+    private int tickCooldown = 0;
 
     public GeneralMarketBlockEntity(BlockPos pos, BlockState state) {
-        super(ModBlockEntities.GENERAL_MARKET.get(), pos, state);
+        super(ModBlockEntities.GENERAL_MARKET_BLOCK.get(), pos, state);
     }
 
-    @Override
-    public void onLoad() {
-        super.onLoad();
-        if (this.level instanceof ServerLevel serverLevel) {
-            VillageEconomySaveData.get(serverLevel).registerMarketPos(this.worldPosition);
+    public static void serverTick(Level level, BlockPos pos, BlockState state, GeneralMarketBlockEntity blockEntity) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
         }
-    }
-
-    @Override
-    public void setRemoved() {
-        if (this.level instanceof ServerLevel serverLevel && this.isRemoved()) {
-            VillageEconomySaveData.get(serverLevel).unregisterMarketPos(this.worldPosition);
+        if (++blockEntity.tickCooldown < HOUSEKEEPING_INTERVAL_TICKS) {
+            return;
         }
-        super.setRemoved();
+        blockEntity.tickCooldown = 0;
+
+        VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
+        blockEntity.syncAndGetEconomy(serverLevel);
     }
-
-    public boolean bindNearestBell(ServerLevel level) {
-        int searchRadius = EmeraldTycoonConfig.BELL_SEARCH_RADIUS.get();
-        BlockPos nearestBell = findNearestBell(level, this.worldPosition, searchRadius);
-        if (nearestBell == null) {
-            this.linkedBellPos = null;
-            this.villageId = null;
-            setChanged();
-            return false;
-        }
-
-        int currentDay = (int) (level.getDayTime() / 24000L);
-        VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
-        saveData.registerMarketPos(this.worldPosition);
-        VillageEconomy economy = saveData.getOrCreateForBell(nearestBell, currentDay);
-
-        this.linkedBellPos = nearestBell.immutable();
-        this.villageId = economy.getVillageId();
-
-        VillageMarketUpdater.runLazyUpdateIfNeeded(level, this.worldPosition, economy);
-        setChanged();
-        return true;
-    }
-
+    
     @Nullable
     public VillageEconomy syncAndGetEconomy(ServerLevel level) {
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
-        saveData.registerMarketPos(this.worldPosition);
 
-        if (linkedBellPos != null) {
-            if (!level.isLoaded(linkedBellPos)) {
-                return villageId != null ? saveData.getEconomy(villageId) : null;
-            }
-            if (!level.getBlockState(linkedBellPos).is(Blocks.BELL)) {
-                int currentDay = (int) (level.getDayTime() / 24000L);
-                saveData.recordBellBroken(linkedBellPos, currentDay);
-                this.linkedBellPos = null;
-                this.villageId = null;
+        // 1. Validate existing bell link or search for a nearby bell
+        if (linkedBellPos != null && level.isLoaded(linkedBellPos)) {
+            if (!level.getBlockState(linkedBellPos).is(BlockTags.BEDS)
+                    && !isBellBlock(level, linkedBellPos)) {
+                linkedBellPos = null;
                 setChanged();
-                return null;
             }
         }
 
-        if (villageId == null) {
+        if (linkedBellPos == null) {
+            BlockPos foundBell = findNearestBell(level, worldPosition);
+            if (foundBell != null) {
+                linkedBellPos = foundBell.immutable();
+                int currentDay = (int) (level.getDayTime() / 24000L);
+                VillageEconomy bound = saveData.getOrCreateForBell(linkedBellPos, currentDay);
+                this.villageId = bound.getVillageId();
+                setChanged();
+            }
+        } else {
+            int currentDay = (int) (level.getDayTime() / 24000L);
+            VillageEconomy bound = saveData.getOrCreateForBell(linkedBellPos, currentDay);
+            if (this.villageId == null || !this.villageId.equals(bound.getVillageId())) {
+                this.villageId = bound.getVillageId();
+                setChanged();
+            }
+        }
+
+        if (this.villageId == null) {
             return null;
         }
 
-        int currentDay = (int) (level.getDayTime() / 24000L);
-        VillageEconomy economy = saveData.getOrCreateEconomy(villageId, currentDay);
-        VillageMarketUpdater.runLazyUpdateIfNeeded(level, this.worldPosition, economy);
+        VillageEconomy economy = saveData.getEconomy(this.villageId);
+        if (economy == null) {
+            this.villageId = null;
+            this.linkedBellPos = null;
+            setChanged();
+            return null;
+        }
+
+        // 2. Run lazy daily update and wipe stale link if the village reached 0 villagers
+        boolean villageExists = VillageMarketUpdater.runLazyUpdateIfNeeded(level, this.worldPosition, economy);
+        if (!villageExists) {
+            this.villageId = null;
+            this.linkedBellPos = null;
+            setChanged();
+            return null;
+        }
+
         return economy;
     }
 
     @Nullable
-    public static BlockPos findNearestBell(ServerLevel level, BlockPos origin, int radius) {
-        BlockPos bestPos = null;
-        double bestDistSq = Double.MAX_VALUE;
-        int verticalRadius = Math.max(8, radius / 2);
+	public BlockPos findNearestBell(ServerLevel level, BlockPos center) {
+        int radius = EmeraldTycoonConfig.MARKET_LINK_RADIUS.get();
+        int verticalRadius = Math.min(24, Math.max(8, radius / 2));
+        BlockPos closest = null;
+        double closestDistSq = Double.MAX_VALUE;
 
         for (BlockPos candidate : BlockPos.betweenClosed(
-                origin.offset(-radius, -verticalRadius, -radius),
-                origin.offset(radius, verticalRadius, radius)
+                center.offset(-radius, -verticalRadius, -radius),
+                center.offset(radius, verticalRadius, radius)
         )) {
             if (!level.isLoaded(candidate)) continue;
-            if (level.getBlockState(candidate).is(Blocks.BELL)) {
-                double distSq = candidate.distSqr(origin);
-                if (distSq < bestDistSq) {
-                    bestDistSq = distSq;
-                    bestPos = candidate.immutable();
+            if (isBellBlock(level, candidate)) {
+                double distSq = candidate.distSqr(center);
+                if (distSq < closestDistSq) {
+                    closestDistSq = distSq;
+                    closest = candidate.immutable();
                 }
             }
         }
-        return bestPos;
+        return closest;
     }
 
-    public boolean isLinkedToVillage() {
-        return villageId != null;
+    private static boolean isBellBlock(ServerLevel level, BlockPos pos) {
+        return level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.BELL);
     }
 
     @Nullable
@@ -159,6 +163,32 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         this.villageId = tag.hasUUID("VillageId") ? tag.getUUID("VillageId") : null;
         this.linkedBellPos = NbtUtils.readBlockPos(tag, "LinkedBellPos").orElse(null);
-        this.localFallbackFragments = tag.getLong("LocalFallbackFragments");
+        this.localFallbackFragments = Math.max(0L, tag.getLong("LocalFallbackFragments"));
     }
+
+    @Nullable
+    public BlockPos linkNearestBell(ServerLevel level) 
+    {
+        VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
+        saveData.registerMarketPos(this.worldPosition);
+
+        BlockPos foundBell = findNearestBell(level, this.worldPosition);
+        if (foundBell == null) {
+            this.linkedBellPos = null;
+            this.villageId = null;
+            setChanged();
+            return null;
+        }
+
+        BlockPos immutableBell = foundBell.immutable();
+        int currentDay = (int) (level.getDayTime() / 24000L);
+        VillageEconomy economy = saveData.getOrCreateForBell(immutableBell, currentDay);
+
+        this.linkedBellPos = immutableBell;
+        this.villageId = economy.getVillageId();
+        setChanged();
+        return immutableBell;
+    }
+    
+    
 }

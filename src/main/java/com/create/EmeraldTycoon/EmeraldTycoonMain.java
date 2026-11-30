@@ -3,7 +3,9 @@ package com.create.EmeraldTycoon;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.create.EmeraldTycoon.registry.ModBlocks;
+import com.create.EmeraldTycoon.registry.ModItemTags;
 import com.create.EmeraldTycoon.registry.ModItems;
+import com.create.EmeraldTycoon.registry.ModMenuTypes;
 import com.mojang.logging.LogUtils;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
@@ -26,6 +28,7 @@ public class EmeraldTycoonMain {
         ModItems.register(modEventBus);
         ModBlocks.register(modEventBus);
         ModBlockEntities.register(modEventBus);
+        ModMenuTypes.register(modEventBus);
 
         // 3. Populate creative tabs
         modEventBus.addListener(this::addCreativeTabContents);
@@ -36,7 +39,7 @@ public class EmeraldTycoonMain {
     private void addCreativeTabContents(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(ModBlocks.GENERAL_MARKET_BLOCK);
-            event.accept(ModBlocks.INPUT_BLOCK);
+            event.accept(ModBlocks.IMPORT_BLOCK);
             event.accept(ModBlocks.EXPORT_BLOCK);
         } else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
             event.accept(ModItems.EMERALD_FRAGMENT);
@@ -45,3 +48,4 @@ public class EmeraldTycoonMain {
             event.accept(ModItems.ECE_BLOCK);
         }
     }
+}

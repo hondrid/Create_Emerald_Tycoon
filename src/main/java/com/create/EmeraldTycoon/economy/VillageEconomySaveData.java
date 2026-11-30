@@ -253,4 +253,14 @@ public class VillageEconomySaveData extends SavedData {
 
         return data;
     }
+    
+    public void deleteVillage(UUID villageId) {
+        if (villageId == null) return;
+        boolean removedEconomy = economies.remove(villageId) != null;
+        boolean removedBells = bellToVillageId.values().removeIf(id -> id.equals(villageId));
+        boolean removedPending = pendingRebinds.removeIf(p -> p.villageId().equals(villageId));
+        if (removedEconomy || removedBells || removedPending) {
+            setDirty();
+        }
+    }
 }

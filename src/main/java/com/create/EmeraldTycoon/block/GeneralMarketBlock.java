@@ -1,8 +1,15 @@
 package com.create.EmeraldTycoon.block;
 
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
+import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.CurrencyMath;
+import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
+import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
+import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -10,15 +17,21 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+
+import java.util.Map;
 
 import javax.annotation.Nullable;
 
@@ -50,20 +63,20 @@ public class GeneralMarketBlock extends BaseEntityBlock {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (level instanceof ServerLevel serverLevel
                 && level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE) {
-            boolean linked = marketBE.bindNearestBell(serverLevel);
+            VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
+            BlockPos linked = marketBE.linkNearestBell(serverLevel);
             if (placer instanceof ServerPlayer player) {
-                if (linked && marketBE.getLinkedBellPos() != null) {
-                    BlockPos bell = marketBE.getLinkedBellPos();
+                if (linked != null) {
                     player.displayClientMessage(
                             Component.literal("General Market linked to village bell at "
-                                    + bell.getX() + ", " + bell.getY() + ", " + bell.getZ())
+                                    + linked.getX() + ", " + linked.getY() + ", " + linked.getZ())
                                     .withStyle(ChatFormatting.GREEN),
                             true
                     );
                 } else {
                     player.displayClientMessage(
                             Component.literal("Warning: No village bell within "
-                                    + GeneralMarketBlockEntity.BELL_SEARCH_RADIUS
+                                    + EmeraldTycoonConfig.MARKET_LINK_RADIUS.get()
                                     + " blocks. Operating in standalone mode.")
                                     .withStyle(ChatFormatting.YELLOW),
                             true
@@ -74,30 +87,49 @@ public class GeneralMarketBlock extends BaseEntityBlock {
     }
 
     @Override
-    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (level instanceof ServerLevel serverLevel
-                && player instanceof ServerPlayer serverPlayer
-                && level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE) {
-            // 1. Trigger lazy daily census, comfort, and market stock update
-            VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
-
-            // 2. Temporary status feedback until your MenuProvider is wired up
-            if (economy != null) {
-                serverPlayer.sendSystemMessage(Component.literal(
-                        "Village Bank: " + CurrencyMath.formatEmeralds(economy.getEmeraldFragments())
-                                + " | Villagers: " + economy.getVillagerCount()
-                                + " | Comfort: " + String.format("%.2fx", economy.getComfortMultiplier())
-                ));
-            } else {
-                serverPlayer.sendSystemMessage(Component.literal(
-                        "Standalone Market (No Bell Linked) | Local Balance: "
-                                + CurrencyMath.formatEmeralds(marketBE.getLocalFallbackFragments())
-                ).withStyle(ChatFormatting.YELLOW));
-            }
-
-            // TODO: Open GeneralMarketMenu via serverPlayer.openMenu(menuProvider, buf -> buf.writeBlockPos(pos));
-            return InteractionResult.CONSUME;
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hitResult) {
+        if (level.isClientSide) {
+            return InteractionResult.SUCCESS;
         }
-        return InteractionResult.SUCCESS;
+        if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer)) {
+            return InteractionResult.PASS;
+        }
+        if (!(serverLevel.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE)) {
+            return InteractionResult.PASS;
+        }
+
+        BlockPos immutablePos = pos.immutable();
+        VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
+        Map<VillagerProfession, Integer> census = economy != null
+                ? VillageMarketUpdater.scanVillageCensus(serverLevel, immutablePos)
+                : Map.of();
+        MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(serverLevel.getBiome(immutablePos));
+        String initialStatus = economy == null ? "No linked village within range." : "";
+
+        serverPlayer.openMenu(
+                new SimpleMenuProvider(
+                        (containerId, playerInv, p) -> new GeneralMarketMenu(containerId, playerInv, immutablePos),
+                        Component.literal("General Market")
+                ),
+                buf -> buf.writeBlockPos(immutablePos)
+        );
+
+        if (serverPlayer.containerMenu instanceof GeneralMarketMenu openedMenu
+                && openedMenu.getMarketPos().equals(immutablePos)) {
+            openedMenu.populateVillageGoods(serverLevel, economy);
+            openedMenu.syncToPlayer(serverPlayer, economy, census, biomeMults, initialStatus);
+        }
+
+        return InteractionResult.CONSUME;
     }
+    
+    @Nullable
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        if (level.isClientSide) {
+            return null;
+        }
+        return createTickerHelper(type, ModBlockEntities.GENERAL_MARKET_BLOCK.get(), GeneralMarketBlockEntity::serverTick);
+    }
+
 }

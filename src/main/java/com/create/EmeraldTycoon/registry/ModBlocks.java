@@ -34,7 +34,7 @@ public final class ModBlocks {
     );
 
     // Replace Block::new with your custom InputBlock::new once created
-    public static final DeferredBlock<Block> INPUT_BLOCK = registerBlockWithItem(
+    public static final DeferredBlock<Block> IMPORT_BLOCK = registerBlockWithItem(
             "input_block",
             props -> new Block(props
                     .mapColor(MapColor.METAL)

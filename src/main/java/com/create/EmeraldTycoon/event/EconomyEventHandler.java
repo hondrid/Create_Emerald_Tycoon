@@ -88,7 +88,7 @@ public final class EconomyEventHandler {
             if (marketPos.distSqr(pos) <= searchRadiusSq && serverLevel.isLoaded(marketPos)) {
                 BlockEntity be = serverLevel.getBlockEntity(marketPos);
                 if (be instanceof GeneralMarketBlockEntity marketBE) {
-                    marketBE.bindNearestBell(serverLevel);
+                    marketBE.syncAndGetEconomy(serverLevel);
                 }
             }
         }

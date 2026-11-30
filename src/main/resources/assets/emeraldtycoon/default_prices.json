@@ -1,0 +1,34 @@
+{
+  "_comment": "1 Emerald = 9 fragments. You may specify baseFragments (integer) or baseEmeralds (decimal).",
+  "categoryDefaultsFragments": {
+    "FOOD": 18,
+    "RESOURCES": 27,
+    "GOODS": 45
+  },
+  "items": {
+    "minecraft:bread": {
+      "category": "FOOD",
+      "baseFragments": 18,
+      "minFragments": 6,
+      "maxFragments": 72
+    },
+    "minecraft:iron_ingot": {
+      "category": "RESOURCES",
+      "baseFragments": 36,
+      "minFragments": 12,
+      "maxFragments": 144
+    },
+    "minecraft:diamond": {
+      "category": "GOODS",
+      "baseFragments": 270,
+      "minFragments": 90,
+      "maxFragments": 900
+    }
+  },
+  "tags": {
+    "minecraft:logs": {
+      "category": "RESOURCES",
+      "baseFragments": 12
+    }
+  }
+}
