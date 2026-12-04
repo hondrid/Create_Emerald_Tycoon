@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -12,6 +13,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -44,9 +46,10 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
         blockEntity.syncAndGetEconomy(serverLevel);
     }
-    
+
     @Nullable
     public VillageEconomy syncAndGetEconomy(ServerLevel level) {
+        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
 
         // 1. Validate existing bell link or search for a nearby bell
@@ -82,6 +85,9 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
         VillageEconomy economy = saveData.getEconomy(this.villageId);
         if (economy == null) {
+            economy = VillageEconomy.loadFromDatabase(this.villageId, (int) (level.getDayTime() / 24000L));
+        }
+        if (economy == null) {
             this.villageId = null;
             this.linkedBellPos = null;
             setChanged();
@@ -97,11 +103,12 @@ public class GeneralMarketBlockEntity extends BlockEntity {
             return null;
         }
 
+        EconomyDatabaseManager.syncVillageToDatabase(economy);
         return economy;
     }
 
     @Nullable
-	public BlockPos findNearestBell(ServerLevel level, BlockPos center) {
+    public BlockPos findNearestBell(ServerLevel level, BlockPos center) {
         int radius = EmeraldTycoonConfig.MARKET_LINK_RADIUS.get();
         int verticalRadius = Math.min(24, Math.max(8, radius / 2));
         BlockPos closest = null;
@@ -124,7 +131,7 @@ public class GeneralMarketBlockEntity extends BlockEntity {
     }
 
     private static boolean isBellBlock(ServerLevel level, BlockPos pos) {
-        return level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.BELL);
+        return level.getBlockState(pos).is(Blocks.BELL);
     }
 
     @Nullable
@@ -167,8 +174,8 @@ public class GeneralMarketBlockEntity extends BlockEntity {
     }
 
     @Nullable
-    public BlockPos linkNearestBell(ServerLevel level) 
-    {
+    public BlockPos linkNearestBell(ServerLevel level) {
+        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         saveData.registerMarketPos(this.worldPosition);
 
@@ -186,9 +193,8 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
         this.linkedBellPos = immutableBell;
         this.villageId = economy.getVillageId();
+        EconomyDatabaseManager.syncVillageToDatabase(economy);
         setChanged();
         return immutableBell;
     }
-    
-    
 }

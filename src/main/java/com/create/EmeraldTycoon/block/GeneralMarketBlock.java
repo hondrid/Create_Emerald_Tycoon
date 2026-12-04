@@ -8,12 +8,14 @@ import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -61,12 +63,24 @@ public class GeneralMarketBlock extends BaseEntityBlock {
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
         super.setPlacedBy(level, pos, state, placer, stack);
-        if (level instanceof ServerLevel serverLevel
-                && level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+        	return;
+        }
+        if(level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE) 
+        {
             VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
             BlockPos linked = marketBE.linkNearestBell(serverLevel);
             if (placer instanceof ServerPlayer player) {
                 if (linked != null) {
+                	
+                	VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
+                	
+                	if(economy != null)
+                	{
+                		seedStarterStockIfEmpty(economy);
+                		EconomyDatabaseManager.syncVillageToDatabase(economy);
+                	}
+                	
                     player.displayClientMessage(
                             Component.literal("General Market linked to village bell at "
                                     + linked.getX() + ", " + linked.getY() + ", " + linked.getZ())
@@ -85,6 +99,18 @@ public class GeneralMarketBlock extends BaseEntityBlock {
             }
         }
     }
+    
+    private static void seedStarterStockIfEmpty(VillageEconomy economy) {
+        if (!economy.getAllItemStock().isEmpty()) {
+            return;
+        }
+        // Starter goods villagers can sell right away
+        economy.addItemStock(ResourceLocation.withDefaultNamespace("bread"), 16);
+        economy.addItemStock(ResourceLocation.withDefaultNamespace("wheat"), 32);
+        economy.addItemStock(ResourceLocation.withDefaultNamespace("apple"), 12);
+        economy.addItemStock(ResourceLocation.withDefaultNamespace("coal"), 16);
+        economy.addItemStock(ResourceLocation.withDefaultNamespace("iron_ingot"), 8);
+    }
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hitResult) {
@@ -97,7 +123,9 @@ public class GeneralMarketBlock extends BaseEntityBlock {
         if (!(serverLevel.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE)) {
             return InteractionResult.PASS;
         }
-
+        
+        
+        
         BlockPos immutablePos = pos.immutable();
         VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
         Map<VillagerProfession, Integer> census = economy != null
@@ -113,7 +141,7 @@ public class GeneralMarketBlock extends BaseEntityBlock {
                 ),
                 buf -> buf.writeBlockPos(immutablePos)
         );
-
+        
         if (serverPlayer.containerMenu instanceof GeneralMarketMenu openedMenu
                 && openedMenu.getMarketPos().equals(immutablePos)) {
             openedMenu.populateVillageGoods(serverLevel, economy);

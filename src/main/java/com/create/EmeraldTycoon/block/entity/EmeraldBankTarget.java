@@ -6,6 +6,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
+import java.util.UUID;
+
 import javax.annotation.Nullable;
 
 public final class EmeraldBankTarget {
@@ -121,4 +123,9 @@ public final class EmeraldBankTarget {
         long sum = a + b;
         return ((a ^ sum) & (b ^ sum)) < 0L ? Long.MAX_VALUE : sum;
     }
+
+	public UUID getVillageId() 
+	{
+		return linkedEconomy.getVillageId();
+	}
 }

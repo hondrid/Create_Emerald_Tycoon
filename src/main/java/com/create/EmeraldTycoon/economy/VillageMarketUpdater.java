@@ -1,26 +1,36 @@
 package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
+import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.VillagerData;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.AABB;
 
+import javax.annotation.Nullable;
+
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 public final class VillageMarketUpdater {
     private VillageMarketUpdater() {}
@@ -28,7 +38,7 @@ public final class VillageMarketUpdater {
     /**
      * Runs lazy daily catch-up if needed.
      * Returns {@code true} if the village remains active, or {@code false} if it had zero
-     * villagers and was deleted from {@link VillageEconomySaveData}.
+     * villagers and was deleted.
      */
     public static boolean runLazyUpdateIfNeeded(ServerLevel level, BlockPos marketPos, VillageEconomy economy) {
         int currentDay = (int) (level.getDayTime() / 24000L);
@@ -39,11 +49,11 @@ public final class VillageMarketUpdater {
             return true;
         }
 
+        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
         int totalVillagers = census.values().stream().mapToInt(Integer::intValue).sum();
 
-        // Zero-villager rule: remove the village from the database when no villagers remain
         if (totalVillagers <= 0) {
             saveData.deleteVillage(economy.getVillageId());
             return false;
@@ -63,22 +73,11 @@ public final class VillageMarketUpdater {
             simulateSingleDay(economy, census, totalVillagers, biomeMults);
         }
 
-        int totalFood = countStoredUnitsForCategory(economy, MarketCategory.FOOD);
-        int totalStock = countAllStoredUnits(economy);
-        float newComfort = MarketPricingEngine.calculateComfortMultiplier(
-                totalFood, totalStock, totalVillagers, bedCount
-        );
-        economy.setComfortMultiplier(newComfort);
-
-        long daySeed = economy.getVillageId().getMostSignificantBits() ^ ((long) currentDay * 341873128712L);
-        VillageEconomy.MoodState newMood = MarketPricingEngine.determineMoodState(
-                newComfort, totalVillagers, bedCount, daySeed
-        );
-        economy.setMoodState(newMood);
+        refreshComfortAndMood(level, economy);
+        VillageEconomy.MoodState newMood = economy.getMoodState();
 
         if (newMood == VillageEconomy.MoodState.VIOLENT_RIOT && elapsedDays > 0) {
             applyViolentRiotEffects(level, marketPos, totalVillagers);
-            // Re-scan after riot conversions/spawns
             Map<VillagerProfession, Integer> postRiotCensus = scanVillageCensus(level, marketPos);
             int remainingVillagers = postRiotCensus.values().stream().mapToInt(Integer::intValue).sum();
             if (remainingVillagers <= 0) {
@@ -86,11 +85,63 @@ public final class VillageMarketUpdater {
                 return false;
             }
             economy.setVillagerCount(remainingVillagers);
+            refreshComfortAndMood(level, economy);
         }
 
         economy.setLastUpdatedDay(currentDay);
+        EconomyDatabaseManager.syncVillageToDatabase(economy);
         saveData.markEconomyDirty();
         return true;
+    }
+
+    /**
+     * Recomputes comfort multiplier and mood state from current food stock, total stock,
+     * villager population, and bed count. Used both during daily rollovers and immediately
+     * after player food-relief sales so villages can recover from protest states mid-day.
+     */
+    public static VillageEconomy.MoodState refreshComfortAndMood(ServerLevel level, VillageEconomy economy) {
+        int totalFood = countStoredUnitsForCategory(economy, MarketCategory.FOOD);
+        int totalStock = countAllStoredUnits(economy);
+        int totalVillagers = Math.max(0, economy.getVillagerCount());
+        int bedCount = Math.max(0, economy.getBedCount());
+
+        float newComfort = MarketPricingEngine.calculateComfortMultiplier(
+                totalFood, totalStock, totalVillagers, bedCount
+        );
+        economy.setComfortMultiplier(newComfort);
+
+        int currentDay = (int) (level.getDayTime() / 24000L);
+        long daySeed = economy.getVillageId().getMostSignificantBits() ^ ((long) currentDay * 341873128712L);
+        VillageEconomy.MoodState newMood = MarketPricingEngine.determineMoodState(
+                newComfort, totalVillagers, bedCount, daySeed
+        );
+        economy.setMoodState(newMood);
+        return newMood;
+    }
+
+    /**
+     * Syncs the economy to SQLite and pushes full market state (including biome and daily
+     * category demand multipliers) to any player currently viewing this market's menu.
+     */
+    public static void pushMarketSync(
+            ServerLevel level,
+            BlockPos marketPos,
+            @Nullable VillageEconomy economy,
+            String statusMessage
+    ) {
+        if (economy == null) {
+            return;
+        }
+        EconomyDatabaseManager.syncVillageToDatabase(economy);
+        MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(marketPos));
+        Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
+
+        for (ServerPlayer player : level.players()) {
+            if (player.containerMenu instanceof GeneralMarketMenu menu && menu.getMarketPos().equals(marketPos)) {
+                menu.populateVillageGoods(level, economy);
+                menu.syncToPlayer(player, economy, census, biomeMults, statusMessage);
+            }
+        }
     }
 
     public static Map<VillagerProfession, Integer> scanVillageCensus(ServerLevel level, BlockPos center) {
@@ -121,7 +172,6 @@ public final class VillageMarketUpdater {
             }
         }
 
-        // Each bed is 2 blocks long (foot + head), so divide by 2 and round up
         return (beds + 1) / 2;
     }
 
@@ -160,7 +210,6 @@ public final class VillageMarketUpdater {
         AABB box = new AABB(center).inflate(radius);
         List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box, v -> v.isAlive() && !v.isBaby());
 
-        // Convert up to ~20% of nearby villagers (at least 1 if >= 3 villagers) into Pillagers
         int toConvert = villagerCount >= 3 ? Math.max(1, villagers.size() / 5) : 0;
         int converted = 0;
         for (Villager villager : villagers) {
@@ -172,7 +221,6 @@ public final class VillageMarketUpdater {
             }
         }
 
-        // Spawn a small wave of additional Pillagers near the market perimeter
         int spawnCount = Math.min(4, Math.max(1, villagerCount / 6));
         for (int i = 0; i < spawnCount; i++) {
             double angle = (level.random.nextDouble() * Math.PI * 2.0);
@@ -204,7 +252,7 @@ public final class VillageMarketUpdater {
         }
     }
 
-    private static int countStoredUnitsForCategory(VillageEconomy economy, MarketCategory targetCategory) {
+    public static int countStoredUnitsForCategory(VillageEconomy economy, MarketCategory targetCategory) {
         int total = 0;
         for (Map.Entry<ResourceLocation, Integer> entry : economy.getAllItemStock().entrySet()) {
             Item item = BuiltInRegistries.ITEM.get(entry.getKey());
@@ -214,8 +262,76 @@ public final class VillageMarketUpdater {
         }
         return total;
     }
+    
+    public record VillagerTradeRecord(
+            int offerIndex,
+            ResourceLocation buyAItemId,
+            int buyACount,
+            @Nullable ResourceLocation buyBItemId,
+            int buyBCount,
+            ResourceLocation sellItemId,
+            int sellCount,
+            int maxUses,
+            int usesRemaining,
+            float priceMultiplier,
+            int xpReward
+    ) {}
 
-    private static int countAllStoredUnits(VillageEconomy economy) {
+    public record VillageVillagerSnapshot(
+            UUID villagerUuid,
+            UUID villageId,
+            ResourceLocation professionId,
+            int level,
+            int lastSeenDay,
+            List<VillagerTradeRecord> trades
+    ) {
+        public static VillageVillagerSnapshot capture(Villager villager, UUID villageId, int currentDay) {
+            VillagerData data = villager.getVillagerData();
+            ResourceLocation profId = BuiltInRegistries.VILLAGER_PROFESSION.getKey(data.getProfession());
+            MerchantOffers offers = villager.getOffers();
+            List<VillagerTradeRecord> captured = new ArrayList<>(offers.size());
+
+            for (int i = 0; i < offers.size(); i++) {
+                MerchantOffer offer = offers.get(i);
+                ItemStack costA = offer.getCostA();
+                ItemStack costB = offer.getCostB();
+                ItemStack result = offer.getResult();
+                if (costA.isEmpty() || result.isEmpty()) continue;
+
+                ResourceLocation buyAId = BuiltInRegistries.ITEM.getKey(costA.getItem());
+                ResourceLocation buyBId = !costB.isEmpty() ? BuiltInRegistries.ITEM.getKey(costB.getItem()) : null;
+                int buyBCount = !costB.isEmpty() ? costB.getCount() : 0;
+                ResourceLocation sellId = BuiltInRegistries.ITEM.getKey(result.getItem());
+                int remaining = Math.max(0, offer.getMaxUses() - offer.getUses());
+
+                captured.add(new VillagerTradeRecord(
+                        i,
+                        buyAId,
+                        costA.getCount(),
+                        buyBId,
+                        buyBCount,
+                        sellId,
+                        result.getCount(),
+                        offer.getMaxUses(),
+                        remaining,
+                        offer.getPriceMultiplier(),
+                        offer.getXp()
+                ));
+            }
+
+            return new VillageVillagerSnapshot(
+                    villager.getUUID(),
+                    villageId,
+                    profId,
+                    data.getLevel(),
+                    currentDay,
+                    captured
+            );
+        }
+    }
+  
+
+    public static int countAllStoredUnits(VillageEconomy economy) {
         int total = 0;
         for (int count : economy.getAllItemStock().values()) {
             total += count;

@@ -1,10 +1,10 @@
 package com.create.EmeraldTycoon.economy;
 
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabase;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -12,8 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-public class VillageEconomy 
-{
+public class VillageEconomy {
+
     public enum MoodState {
         NORMAL(1.00f, 1.00f, false),
         FESTIVAL(0.75f, 1.15f, false),
@@ -71,7 +71,7 @@ public class VillageEconomy
         this.bedCount = 0;
     }
 
-    private VillageEconomy(
+    public VillageEconomy(
             UUID villageId,
             long emeraldFragments,
             float comfortMultiplier,
@@ -87,6 +87,42 @@ public class VillageEconomy
         this.lastUpdatedDay = lastUpdatedDay;
         this.villagerCount = Math.max(0, villagerCount);
         this.bedCount = Math.max(0, bedCount);
+    }
+
+    @Nullable
+    public static VillageEconomy loadFromDatabase(UUID villageId, int fallbackDay) {
+        EconomyDatabase db = EconomyDatabaseManager.get();
+        if (db == null) {
+            return null;
+        }
+        try {
+            EconomyDatabase.VillageStateRow state = db.getVillageState(villageId);
+            if (state == null) {
+                return null;
+            }
+            VillageEconomy economy = new VillageEconomy(
+                    villageId,
+                    state.emeraldFragments(),
+                    state.comfortMultiplier(),
+                    MoodState.fromName(state.moodState()),
+                    state.lastUpdatedDay() > 0 ? state.lastUpdatedDay() : fallbackDay,
+                    state.villagerCount(),
+                    state.bedCount()
+            );
+            for (EconomyDatabase.MarketItemRow row : db.getSellableStock(villageId, 512)) {
+                ResourceLocation itemId = ResourceLocation.tryParse(row.itemId());
+                if (itemId != null && row.stock() > 0) {
+                    economy.itemStock.put(itemId, row.stock());
+                }
+            }
+            return economy;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public void syncToDatabase() {
+        EconomyDatabaseManager.syncVillageToDatabase(this);
     }
 
     public UUID getVillageId() {
@@ -185,58 +221,12 @@ public class VillageEconomy
         this.bedCount = Math.max(0, bedCount);
     }
 
-    public CompoundTag save() {
-        CompoundTag tag = new CompoundTag();
-        tag.putUUID("VillageId", villageId);
-        tag.putLong("EmeraldFragments", emeraldFragments);
-        tag.putFloat("ComfortMultiplier", comfortMultiplier);
-        tag.putString("MoodState", moodState.name());
-        tag.putInt("LastUpdatedDay", lastUpdatedDay);
-        tag.putInt("VillagerCount", villagerCount);
-        tag.putInt("BedCount", bedCount);
-
-        ListTag stockList = new ListTag();
-        for (Map.Entry<ResourceLocation, Integer> entry : itemStock.entrySet()) {
-            CompoundTag itemTag = new CompoundTag();
-            itemTag.putString("Item", entry.getKey().toString());
-            itemTag.putInt("Count", entry.getValue());
-            stockList.add(itemTag);
-        }
-        tag.put("ItemStock", stockList);
-        return tag;
-    }
-
-    public static VillageEconomy load(CompoundTag tag) {
-        UUID id = tag.getUUID("VillageId");
-        long fragments = tag.getLong("EmeraldFragments");
-        float comfort = tag.contains("ComfortMultiplier", Tag.TAG_FLOAT)
-                ? tag.getFloat("ComfortMultiplier") : 1.0f;
-        MoodState mood = MoodState.fromName(tag.getString("MoodState"));
-        int day = tag.getInt("LastUpdatedDay");
-        int villagers = tag.getInt("VillagerCount");
-        int beds = tag.getInt("BedCount");
-
-        VillageEconomy economy = new VillageEconomy(id, fragments, comfort, mood, day, villagers, beds);
-        ListTag stockList = tag.getList("ItemStock", Tag.TAG_COMPOUND);
-        for (int i = 0; i < stockList.size(); i++) {
-            CompoundTag itemTag = stockList.getCompound(i);
-            ResourceLocation itemId = ResourceLocation.tryParse(itemTag.getString("Item"));
-            int count = itemTag.getInt("Count");
-            if (itemId != null && count > 0) {
-                economy.itemStock.put(itemId, count);
-            }
-        }
-        return economy;
+    public Map<VillagerProfession, Integer> getTrackedItems() {
+        return Collections.emptyMap();
     }
 
     private static long saturatingAdd(long a, long b) {
         long sum = a + b;
         return ((a ^ sum) & (b ^ sum)) < 0L ? Long.MAX_VALUE : sum;
     }
-
-	public Map<VillagerProfession, Integer> getTrackedItems() {
-		// TODO Auto-generated method stub
-		return null;
-	}
-	
 }

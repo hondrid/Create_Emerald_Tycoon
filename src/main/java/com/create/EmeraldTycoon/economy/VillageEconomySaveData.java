@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -43,6 +44,7 @@ public class VillageEconomySaveData extends SavedData {
         if (!(level instanceof ServerLevel serverLevel)) {
             throw new IllegalStateException("VillageEconomySaveData can only be accessed on a ServerLevel");
         }
+        EconomyDatabaseManager.initialize();
         ServerLevel overworld = serverLevel.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) {
             overworld = serverLevel;
@@ -71,16 +73,28 @@ public class VillageEconomySaveData extends SavedData {
 
     @Nullable
     public VillageEconomy getEconomy(UUID villageId) {
-        return economies.get(villageId);
+        if (villageId == null) {
+            return null;
+        }
+        VillageEconomy existing = economies.get(villageId);
+        if (existing != null) {
+            return existing;
+        }
+        VillageEconomy fromDb = VillageEconomy.loadFromDatabase(villageId, 0);
+        if (fromDb != null) {
+            economies.put(villageId, fromDb);
+        }
+        return fromDb;
     }
 
     public VillageEconomy getOrCreateEconomy(UUID villageId, int currentDay) {
-        VillageEconomy existing = economies.get(villageId);
+        VillageEconomy existing = getEconomy(villageId);
         if (existing != null) {
             return existing;
         }
         VillageEconomy created = new VillageEconomy(villageId, currentDay);
         economies.put(villageId, created);
+        EconomyDatabaseManager.syncVillageToDatabase(created);
         setDirty();
         return created;
     }
@@ -172,16 +186,24 @@ public class VillageEconomySaveData extends SavedData {
     }
 
     public void markEconomyDirty() {
+        for (VillageEconomy economy : economies.values()) {
+            EconomyDatabaseManager.syncVillageToDatabase(economy);
+        }
         setDirty();
     }
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
-        ListTag villageList = new ListTag();
+        // Sync active economies to SQLite and store only lightweight ID/day links in NBT
+        ListTag villageLinks = new ListTag();
         for (VillageEconomy economy : economies.values()) {
-            villageList.add(economy.save());
+            EconomyDatabaseManager.syncVillageToDatabase(economy);
+            CompoundTag link = new CompoundTag();
+            link.putUUID("VillageId", economy.getVillageId());
+            link.putInt("LastUpdatedDay", economy.getLastUpdatedDay());
+            villageLinks.add(link);
         }
-        tag.put("Villages", villageList);
+        tag.put("VillageLinks", villageLinks);
 
         ListTag bellList = new ListTag();
         for (Map.Entry<BlockPos, UUID> entry : bellToVillageId.entrySet()) {
@@ -212,12 +234,21 @@ public class VillageEconomySaveData extends SavedData {
     }
 
     public static VillageEconomySaveData load(CompoundTag tag, HolderLookup.Provider registries) {
+        EconomyDatabaseManager.initialize();
         VillageEconomySaveData data = new VillageEconomySaveData();
 
-        ListTag villageList = tag.getList("Villages", Tag.TAG_COMPOUND);
-        for (int i = 0; i < villageList.size(); i++) {
-            VillageEconomy economy = VillageEconomy.load(villageList.getCompound(i));
-            data.economies.put(economy.getVillageId(), economy);
+        ListTag villageLinks = tag.getList("VillageLinks", Tag.TAG_COMPOUND);
+        for (int i = 0; i < villageLinks.size(); i++) {
+            CompoundTag link = villageLinks.getCompound(i);
+            if (!link.hasUUID("VillageId")) continue;
+            UUID id = link.getUUID("VillageId");
+            int fallbackDay = link.getInt("LastUpdatedDay");
+
+            VillageEconomy economy = VillageEconomy.loadFromDatabase(id, fallbackDay);
+            if (economy == null) {
+                economy = new VillageEconomy(id, fallbackDay);
+            }
+            data.economies.put(id, economy);
         }
 
         ListTag bellList = tag.getList("BellBindings", Tag.TAG_COMPOUND);
@@ -225,7 +256,12 @@ public class VillageEconomySaveData extends SavedData {
             CompoundTag bellEntry = bellList.getCompound(i);
             BlockPos bellPos = NbtUtils.readBlockPos(bellEntry, "BellPos").orElse(null);
             if (bellPos != null && bellEntry.hasUUID("VillageId")) {
-                data.bellToVillageId.put(bellPos.immutable(), bellEntry.getUUID("VillageId"));
+                UUID id = bellEntry.getUUID("VillageId");
+                data.bellToVillageId.put(bellPos.immutable(), id);
+                data.economies.computeIfAbsent(id, k -> {
+                    VillageEconomy loaded = VillageEconomy.loadFromDatabase(k, 0);
+                    return loaded != null ? loaded : new VillageEconomy(k, 0);
+                });
             }
         }
 
@@ -253,13 +289,14 @@ public class VillageEconomySaveData extends SavedData {
 
         return data;
     }
-    
+
     public void deleteVillage(UUID villageId) {
         if (villageId == null) return;
         boolean removedEconomy = economies.remove(villageId) != null;
         boolean removedBells = bellToVillageId.values().removeIf(id -> id.equals(villageId));
         boolean removedPending = pendingRebinds.removeIf(p -> p.villageId().equals(villageId));
-        if (removedEconomy || removedBells || removedPending) {
+        boolean removedFromDb = EconomyDatabaseManager.deleteVillage(villageId);
+        if (removedEconomy || removedBells || removedPending || removedFromDb) {
             setDirty();
         }
     }

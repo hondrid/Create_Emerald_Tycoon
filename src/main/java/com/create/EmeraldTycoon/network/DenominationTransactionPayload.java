@@ -3,16 +3,24 @@ package com.create.EmeraldTycoon.network;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.EmeraldBankTarget;
 import com.create.EmeraldTycoon.economy.EmeraldDenomination;
+import com.create.EmeraldTycoon.economy.VillageEconomy;
+import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
+
+import java.util.UUID;
+
+import javax.annotation.Nullable;
 
 public record DenominationTransactionPayload(
         BlockPos targetPos,
@@ -63,55 +71,63 @@ public record DenominationTransactionPayload(
             }
 
             EmeraldDenomination denom = EmeraldDenomination.byOrdinal(payload.denominationOrdinal);
-            if (denom == null || payload.unitCount <= 0) {
+            if (denom == null || payload.unitCount <= 0 || denom.fragmentsPerUnit() <= 0L) {
                 return;
             }
 
-            if (!(player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
+            if (!(player.level() instanceof ServerLevel serverLevel)) {
                 return;
             }
 
-            EmeraldBankTarget target = EmeraldBankTarget.resolve(serverLevel, payload.targetPos);
+            @Nullable EmeraldBankTarget target = EmeraldBankTarget.resolve(serverLevel, payload.targetPos);
             if (target == null) {
                 return;
             }
 
             int units = Math.min(payload.unitCount, 512);
-            long totalFragments = denom.fragmentsPerUnit() * (long) units;
             Inventory inv = player.getInventory();
+            boolean changed = false;
 
             if (payload.deposit) {
                 int availableUnits = countMatchingUnits(inv, denom);
                 int toTake = Math.min(units, availableUnits);
-                if (toTake <= 0) {
-                    menu.syncBalanceToPlayer(player, target.getFragments(), target.isLinkedToVillage());
-                    return;
+                if (toTake > 0) {
+                    removeMatchingUnits(inv, denom, toTake);
+                    target.addFragments(denom.fragmentsPerUnit() * (long) toTake);
+                    changed = true;
                 }
-                removeMatchingUnits(inv, denom, toTake);
-                target.addFragments(denom.fragmentsPerUnit() * (long) toTake);
             } else {
                 long currentFragments = target.getFragments();
-                long maxAffordableUnits = denom.fragmentsPerUnit() > 0L
-                        ? currentFragments / denom.fragmentsPerUnit()
-                        : 0L;
+                long maxAffordableUnits = currentFragments / denom.fragmentsPerUnit();
                 int toWithdraw = (int) Math.min((long) units, maxAffordableUnits);
-                if (toWithdraw <= 0) {
-                    menu.syncBalanceToPlayer(player, currentFragments, target.isLinkedToVillage());
-                    return;
+                if (toWithdraw > 0) {
+                    long cost = denom.fragmentsPerUnit() * (long) toWithdraw;
+                    if (target.tryRemoveFragments(cost)) {
+                        giveUnitsToPlayer(player, denom, toWithdraw, target);
+                        changed = true;
+                    }
                 }
+            }
 
-                long cost = denom.fragmentsPerUnit() * (long) toWithdraw;
-                if (!target.tryRemoveFragments(cost)) {
-                    menu.syncBalanceToPlayer(player, target.getFragments(), target.isLinkedToVillage());
-                    return;
-                }
-
-                giveUnitsToPlayer(player, denom, toWithdraw, cost, target);
+            if (changed) {
+                syncTargetToStorage(serverLevel, target);
             }
 
             player.inventoryMenu.broadcastChanges();
             menu.syncBalanceToPlayer(player, target.getFragments(), target.isLinkedToVillage());
         });
+    }
+
+    private static void syncTargetToStorage(ServerLevel level, EmeraldBankTarget target) {
+        EconomyDatabaseManager.initialize();
+        VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
+        if (target.isLinkedToVillage() && target.getVillageId() != null) {
+            VillageEconomy economy = saveData.getEconomy((UUID) target.getVillageId());
+            if (economy != null) {
+                EconomyDatabaseManager.syncVillageToDatabase(economy);
+            }
+        }
+        saveData.markEconomyDirty();
     }
 
     private static int countMatchingUnits(Inventory inv, EmeraldDenomination denom) {
@@ -141,7 +157,6 @@ public record DenominationTransactionPayload(
             ServerPlayer player,
             EmeraldDenomination denom,
             int units,
-            long refundedIfUnsuccessful,
             EmeraldBankTarget target
     ) {
         int remaining = units;

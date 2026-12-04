@@ -1,20 +1,18 @@
 package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
-import com.create.EmeraldTycoon.block.entity.EmeraldBankTarget;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record OpenDenominationsPayload(BlockPos targetPos) implements CustomPacketPayload {
+public record OpenDenominationsPayload(BlockPos marketPos) implements CustomPacketPayload {
 
     public static final Type<OpenDenominationsPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "open_denominations"));
@@ -23,7 +21,7 @@ public record OpenDenominationsPayload(BlockPos targetPos) implements CustomPack
             StreamCodec.of(OpenDenominationsPayload::write, OpenDenominationsPayload::read);
 
     private static void write(FriendlyByteBuf buf, OpenDenominationsPayload payload) {
-        buf.writeBlockPos(payload.targetPos);
+        buf.writeBlockPos(payload.marketPos != null ? payload.marketPos : BlockPos.ZERO);
     }
 
     private static OpenDenominationsPayload read(FriendlyByteBuf buf) {
@@ -35,34 +33,22 @@ public record OpenDenominationsPayload(BlockPos targetPos) implements CustomPack
         return TYPE;
     }
 
-    public static void handleServer(OpenDenominationsPayload payload, IPayloadContext context) {
+    public static void handleOnServer(OpenDenominationsPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) {
+            if (!(context.player() instanceof ServerPlayer serverPlayer)) {
                 return;
             }
-            if (!(player.level() instanceof ServerLevel serverLevel)) {
-                return;
-            }
-            BlockPos pos = payload.targetPos.immutable();
-            if (!serverLevel.isLoaded(pos) || player.blockPosition().distSqr(pos) > 64.0) {
+            BlockPos pos = payload.marketPos();
+            if (pos == null || serverPlayer.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 64.0) {
                 return;
             }
 
-            EmeraldBankTarget target = EmeraldBankTarget.resolve(serverLevel, pos);
-            long initialFragments = target != null ? target.getFragments() : 0L;
-            boolean linked = target != null && target.isLinkedToVillage();
-
-            player.openMenu(
+            serverPlayer.openMenu(
                     new SimpleMenuProvider(
-                            (containerId, playerInv, p) ->
-                                    new DenominationsMenu(containerId, playerInv, pos, initialFragments, linked),
+                            (containerId, playerInv, ignoredPlayer) -> new DenominationsMenu(containerId, playerInv, pos),
                             Component.literal("Emerald Denominations")
                     ),
-                    buf -> {
-                        buf.writeBlockPos(pos);
-                        buf.writeLong(initialFragments);
-                        buf.writeBoolean(linked);
-                    }
+                    buf -> buf.writeBlockPos(pos)
             );
         });
     }

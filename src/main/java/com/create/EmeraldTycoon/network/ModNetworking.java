@@ -25,7 +25,7 @@ public final class ModNetworking {
         registrar.playToServer(
                 OpenDenominationsPayload.TYPE,
                 OpenDenominationsPayload.STREAM_CODEC,
-                OpenDenominationsPayload::handleServer
+                OpenDenominationsPayload::handleOnServer
         );
 
         registrar.playToClient(
