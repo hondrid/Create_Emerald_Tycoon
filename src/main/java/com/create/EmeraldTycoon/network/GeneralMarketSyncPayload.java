@@ -11,13 +11,18 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.ToLongFunction;
 
+/**
+ * Server -> client snapshot of everything the market screen needs to draw.
+ * All prices are computed on the server; the client never touches the database.
+ */
 public record GeneralMarketSyncPayload(
         BlockPos marketPos,
         int activeTab,
+        String villageName,
         long emeraldFragments,
         float comfortMultiplier,
         String moodName,
@@ -30,32 +35,19 @@ public record GeneralMarketSyncPayload(
         float biomeFoodMult,
         float biomeResourceMult,
         float biomeGoodsMult,
-        List<StockEntry> stockEntries,
+        List<SlotPrice> slotPrices,
+        List<ItemQuote> sellQuotes,
         String statusMessage
 ) implements CustomPacketPayload {
 
-    public record StockEntry(
-            ResourceLocation itemId,
-            int count,
-            long unitBuyPrice,
-            long unitSellPrice
-    ) {
-        public void write(FriendlyByteBuf buf) {
-            buf.writeResourceLocation(itemId);
-            buf.writeVarInt(count);
-            buf.writeVarLong(unitBuyPrice);
-            buf.writeVarLong(unitSellPrice);
-        }
+    /** Hard cap for each list, applied on both write and read so the two sides always agree. */
+    public static final int MAX_LIST_SIZE = 64;
 
-        public static StockEntry read(FriendlyByteBuf buf) {
-            return new StockEntry(
-                    buf.readResourceLocation(),
-                    buf.readVarInt(),
-                    buf.readVarLong(),
-                    buf.readVarLong()
-            );
-        }
-    }
+    /** Buy/sell price for one market display slot (0 .. MARKET_SLOT_COUNT - 1). */
+    public record SlotPrice(int slot, long buyPrice, long sellPrice) {}
+
+    /** What the village would pay per unit for an item currently in the player's inventory. */
+    public record ItemQuote(ResourceLocation itemId, long sellPrice) {}
 
     public static final Type<GeneralMarketSyncPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "general_market_sync"));
@@ -63,33 +55,45 @@ public record GeneralMarketSyncPayload(
     public static final StreamCodec<FriendlyByteBuf, GeneralMarketSyncPayload> STREAM_CODEC =
             StreamCodec.of(GeneralMarketSyncPayload::write, GeneralMarketSyncPayload::read);
 
-    private static void write(FriendlyByteBuf buf, GeneralMarketSyncPayload payload) {
-        buf.writeBlockPos(payload.marketPos);
-        buf.writeVarInt(payload.activeTab);
-        buf.writeLong(payload.emeraldFragments);
-        buf.writeFloat(payload.comfortMultiplier);
-        buf.writeUtf(payload.moodName != null ? payload.moodName : "NORMAL");
-        buf.writeBoolean(payload.exportsBlocked);
-        buf.writeVarInt(payload.villagerCount);
-        buf.writeVarInt(payload.bedCount);
-        buf.writeFloat(payload.foodDemandMult);
-        buf.writeFloat(payload.resourceDemandMult);
-        buf.writeFloat(payload.goodsDemandMult);
-        buf.writeFloat(payload.biomeFoodMult);
-        buf.writeFloat(payload.biomeResourceMult);
-        buf.writeFloat(payload.biomeGoodsMult);
+    private static void write(FriendlyByteBuf buf, GeneralMarketSyncPayload p) {
+        buf.writeBlockPos(p.marketPos);
+        buf.writeVarInt(p.activeTab);
+        buf.writeUtf(p.villageName != null ? p.villageName : "");
+        buf.writeLong(p.emeraldFragments);
+        buf.writeFloat(p.comfortMultiplier);
+        buf.writeUtf(p.moodName != null ? p.moodName : "NORMAL");
+        buf.writeBoolean(p.exportsBlocked);
+        buf.writeVarInt(p.villagerCount);
+        buf.writeVarInt(p.bedCount);
+        buf.writeFloat(p.foodDemandMult);
+        buf.writeFloat(p.resourceDemandMult);
+        buf.writeFloat(p.goodsDemandMult);
+        buf.writeFloat(p.biomeFoodMult);
+        buf.writeFloat(p.biomeResourceMult);
+        buf.writeFloat(p.biomeGoodsMult);
 
-        List<StockEntry> safeEntries = payload.stockEntries != null ? payload.stockEntries : List.of();
-        buf.writeVarInt(safeEntries.size());
-        for (StockEntry entry : safeEntries) {
-            entry.write(buf);
+        List<SlotPrice> slots = capped(p.slotPrices);
+        buf.writeVarInt(slots.size());
+        for (SlotPrice s : slots) {
+            buf.writeVarInt(s.slot());
+            buf.writeVarLong(s.buyPrice());
+            buf.writeVarLong(s.sellPrice());
         }
-        buf.writeUtf(payload.statusMessage != null ? payload.statusMessage : "");
+
+        List<ItemQuote> quotes = capped(p.sellQuotes);
+        buf.writeVarInt(quotes.size());
+        for (ItemQuote q : quotes) {
+            buf.writeResourceLocation(q.itemId());
+            buf.writeVarLong(q.sellPrice());
+        }
+
+        buf.writeUtf(p.statusMessage != null ? p.statusMessage : "");
     }
 
     private static GeneralMarketSyncPayload read(FriendlyByteBuf buf) {
         BlockPos pos = buf.readBlockPos();
         int tab = buf.readVarInt();
+        String name = buf.readUtf();
         long fragments = buf.readLong();
         float comfort = buf.readFloat();
         String mood = buf.readUtf();
@@ -103,17 +107,32 @@ public record GeneralMarketSyncPayload(
         float bioRes = buf.readFloat();
         float bioGoods = buf.readFloat();
 
-        int size = Math.max(0, buf.readVarInt());
-        List<StockEntry> entries = new ArrayList<>(size);
-        for (int i = 0; i < size; i++) {
-            entries.add(StockEntry.read(buf));
+        int slotCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
+        List<SlotPrice> slots = new ArrayList<>(slotCount);
+        for (int i = 0; i < slotCount; i++) {
+            slots.add(new SlotPrice(buf.readVarInt(), buf.readVarLong(), buf.readVarLong()));
         }
+
+        int quoteCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
+        List<ItemQuote> quotes = new ArrayList<>(quoteCount);
+        for (int i = 0; i < quoteCount; i++) {
+            quotes.add(new ItemQuote(buf.readResourceLocation(), buf.readVarLong()));
+        }
+
         String status = buf.readUtf();
 
         return new GeneralMarketSyncPayload(
-                pos, tab, fragments, comfort, mood, blocked, villagers, beds,
-                foodDem, resDem, goodsDem, bioFood, bioRes, bioGoods, entries, status
+                pos, tab, name, fragments, comfort, mood, blocked, villagers, beds,
+                foodDem, resDem, goodsDem, bioFood, bioRes, bioGoods,
+                slots, quotes, status
         );
+    }
+
+    private static <T> List<T> capped(@Nullable List<T> list) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        return list.size() <= MAX_LIST_SIZE ? list : list.subList(0, MAX_LIST_SIZE);
     }
 
     @Override
@@ -131,74 +150,54 @@ public record GeneralMarketSyncPayload(
         });
     }
 
-    public static GeneralMarketSyncPayload fromEconomy(
+    /**
+     * Server-side factory. A null economy produces an "unlinked market" snapshot with empty price lists.
+     */
+    public static GeneralMarketSyncPayload create(
             BlockPos pos,
             int activeTab,
-            VillageEconomy economy,
-            MarketCategory.BiomeMultipliers biomeMults,
+            String villageName,
+            @Nullable VillageEconomy economy,
+            @Nullable MarketCategory.BiomeMultipliers biomeMults,
             float foodDemand,
             float resourceDemand,
             float goodsDemand,
+            List<SlotPrice> slotPrices,
+            List<ItemQuote> sellQuotes,
             String status
     ) {
-        return fromEconomy(
-                pos, activeTab, economy, biomeMults,
-                foodDemand, resourceDemand, goodsDemand,
-                GeneralMarketMenu.MARKET_SLOT_COUNT,
-                id -> 6L,
-                buy -> Math.max(1L, (buy * 3L) / 4L),
-                status
-        );
-    }
+        float bioFood = biomeMults != null ? biomeMults.foodScarcity() : 1.0f;
+        float bioRes = biomeMults != null ? biomeMults.resourceScarcity() : 1.0f;
+        float bioGoods = biomeMults != null ? biomeMults.goodsScarcity() : 1.0f;
+        String safeStatus = status != null ? status : "";
 
-    public static GeneralMarketSyncPayload fromEconomy(
-            BlockPos pos,
-            int activeTab,
-            VillageEconomy economy,
-            MarketCategory.BiomeMultipliers biomeMults,
-            float foodDemand,
-            float resourceDemand,
-            float goodsDemand,
-            int maxEntries,
-            ToLongFunction<ResourceLocation> buyPriceLookup,
-            ToLongFunction<Long> sellPriceLookup,
-            String status
-    ) {
-        List<StockEntry> entries = new ArrayList<>();
-        if (economy != null) {
-            economy.getAllItemStock().entrySet().stream()
-                    .filter(e -> e.getValue() != null && e.getValue() > 0)
-                    .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
-                    .limit(Math.max(1, maxEntries))
-                    .forEach(e -> {
-                        long buy = Math.max(1L, buyPriceLookup.applyAsLong(e.getKey()));
-                        long sell = Math.max(1L, sellPriceLookup.applyAsLong(buy));
-                        entries.add(new StockEntry(e.getKey(), e.getValue(), buy, sell));
-                    });
-
+        if (economy == null) {
             return new GeneralMarketSyncPayload(
-                    pos,
-                    activeTab,
-                    economy.getEmeraldFragments(),
-                    economy.getComfortMultiplier(),
-                    economy.getMoodState().name(),
-                    economy.areExportsBlocked(),
-                    economy.getVillagerCount(),
-                    economy.getBedCount(),
-                    foodDemand,
-                    resourceDemand,
-                    goodsDemand,
-                    biomeMults != null ? biomeMults.foodScarcity() : 1.0f,
-                    biomeMults != null ? biomeMults.resourceScarcity() : 1.0f,
-                    biomeMults != null ? biomeMults.goodsScarcity() : 1.0f,
-                    entries,
-                    status != null ? status : ""
+                    pos, activeTab, villageName, 0L, 1.0f, "NORMAL", false, 0, 0,
+                    1.0f, 1.0f, 1.0f, bioFood, bioRes, bioGoods,
+                    List.of(), List.of(), safeStatus
             );
         }
 
         return new GeneralMarketSyncPayload(
-                pos, activeTab, 0L, 1.0f, "NORMAL", false, 0, 0,
-                1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, entries, status != null ? status : ""
+                pos,
+                activeTab,
+                villageName,
+                economy.getEmeraldFragments(),
+                economy.getComfortMultiplier(),
+                economy.getMoodState().name(),
+                economy.areExportsBlocked(),
+                economy.getVillagerCount(),
+                economy.getBedCount(),
+                foodDemand,
+                resourceDemand,
+                goodsDemand,
+                bioFood,
+                bioRes,
+                bioGoods,
+                slotPrices,
+                sellQuotes,
+                safeStatus
         );
     }
 }

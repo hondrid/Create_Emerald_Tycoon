@@ -44,7 +44,6 @@ public class VillageEconomySaveData extends SavedData {
         if (!(level instanceof ServerLevel serverLevel)) {
             throw new IllegalStateException("VillageEconomySaveData can only be accessed on a ServerLevel");
         }
-        EconomyDatabaseManager.initialize();
         ServerLevel overworld = serverLevel.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) {
             overworld = serverLevel;
@@ -234,7 +233,6 @@ public class VillageEconomySaveData extends SavedData {
     }
 
     public static VillageEconomySaveData load(CompoundTag tag, HolderLookup.Provider registries) {
-        EconomyDatabaseManager.initialize();
         VillageEconomySaveData data = new VillageEconomySaveData();
 
         ListTag villageLinks = tag.getList("VillageLinks", Tag.TAG_COMPOUND);

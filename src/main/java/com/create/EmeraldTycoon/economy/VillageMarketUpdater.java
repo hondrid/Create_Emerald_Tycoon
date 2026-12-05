@@ -49,7 +49,6 @@ public final class VillageMarketUpdater {
             return true;
         }
 
-        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
         int totalVillagers = census.values().stream().mapToInt(Integer::intValue).sum();

@@ -1,8 +1,10 @@
 package com.create.EmeraldTycoon.client.screen;
 
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.network.GeneralMarketActionPayload;
 import com.create.EmeraldTycoon.network.OpenDenominationsPayload;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -14,6 +16,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -52,6 +55,8 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     private double statsHorizontalScroll = 0.0;
     private boolean draggingVerticalBar = false;
     private boolean draggingHorizontalBar = false;
+    
+    private long lastQuoteRequestMs = 0L;
 
     public GeneralMarketScreen(GeneralMarketMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -493,14 +498,25 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                     .withStyle(ChatFormatting.GRAY));
         } else if (this.hoveredSlot.index >= GeneralMarketMenu.MARKET_SLOT_COUNT) {
             ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            long unitBuy = GeneralMarketMenu.lookupBaselineBuy(itemId, stack.getItem());
-            long unitSell = GeneralMarketMenu.computeUnitSellPrice(unitBuy);
-            lines.add(Component.literal("Sell Value: +" + GeneralMarketMenu.formatFragments(unitSell) + " / ea")
-                    .withStyle(ChatFormatting.AQUA));
-            lines.add(Component.literal("Click to Sell to Market")
-                    .withStyle(ChatFormatting.GRAY));
+            long unitSell = this.menu.getSellQuote(itemId);
+            if (unitSell > 0L) {
+                lines.add(Component.literal("Sell Value: +" + GeneralMarketMenu.formatFragments(unitSell) + " / ea")
+                        .withStyle(ChatFormatting.AQUA));
+                lines.add(Component.literal("Click to Sell to Market").withStyle(ChatFormatting.GRAY));
+            } else if (!stack.is(Items.EMERALD) && !stack.is(Items.EMERALD_BLOCK)) {
+                requestQuoteRefresh();
+            }
         }
 
         guiGraphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
     }
+    
+
+	private void requestQuoteRefresh() {
+	    long now = Util.getMillis();
+	    if (now - lastQuoteRequestMs < 1000L) return;
+	    lastQuoteRequestMs = now;
+	    PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+	            this.menu.getMarketPos(), GeneralMarketActionPayload.ActionType.REFRESH_SYNC, 0, 0, null, 0L));
+	}
 }

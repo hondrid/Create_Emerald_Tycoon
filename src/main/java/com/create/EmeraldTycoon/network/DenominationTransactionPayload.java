@@ -119,7 +119,6 @@ public record DenominationTransactionPayload(
     }
 
     private static void syncTargetToStorage(ServerLevel level, EmeraldBankTarget target) {
-        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         if (target.isLinkedToVillage() && target.getVillageId() != null) {
             VillageEconomy economy = saveData.getEconomy((UUID) target.getVillageId());

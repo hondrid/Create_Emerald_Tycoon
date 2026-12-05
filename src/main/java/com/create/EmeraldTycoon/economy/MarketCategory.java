@@ -12,9 +12,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.neoforged.neoforge.common.Tags;
 
 public enum MarketCategory {
-    FOOD(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("examplemod", "market_food")), 18L),
-    RESOURCES(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("examplemod", "market_resources")), 27L),
-    GOODS(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("examplemod", "market_goods")), 45L);
+    FOOD(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_food")), 18L),
+    RESOURCES(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_resources")), 27L),
+    GOODS(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_goods")), 45L);
 
     private final TagKey<Item> tag;
     private final long defaultBaseFragments;

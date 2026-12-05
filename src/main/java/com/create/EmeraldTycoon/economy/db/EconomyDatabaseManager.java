@@ -1,7 +1,11 @@
 package com.create.EmeraldTycoon.economy.db;
 
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.LevelResource;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
+import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -13,6 +17,8 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -30,24 +36,20 @@ public final class EconomyDatabaseManager {
     @Nullable
     private static EconomyDatabase instance;
 
-    private EconomyDatabaseManager() {}
-
-    @SubscribeEvent
-    public static void onCommonSetup(FMLCommonSetupEvent event) {
-        event.enqueueWork(EconomyDatabaseManager::initialize);
-    }
+	private EconomyDatabaseManager() {}
 
     @SubscribeEvent
     public static void onServerAboutToStart(ServerAboutToStartEvent event) {
-        initialize();
+        initialize(event.getServer());
     }
 
-    public static synchronized void initialize() {
+    public static synchronized void initialize(MinecraftServer server) {
         if (instance != null) {
             return;
         }
         try {
-            Path economyDir = FMLPaths.CONFIGDIR.get()
+        	Path worldDir = server.getWorldPath(LevelResource.ROOT);
+            Path economyDir = worldDir
                     .resolve("emeraldtycoon")
                     .resolve("economy");
             EconomyDatabase db = new EconomyDatabase(economyDir);
@@ -64,17 +66,10 @@ public final class EconomyDatabaseManager {
         }
     }
 
-    @Nullable
-    public static synchronized EconomyDatabase get() {
-        if (instance == null) {
-            initialize();
-        }
-        return instance;
-    }
 
     @Nullable
     public static synchronized EconomyDatabase.VillageStateRow getVillageState(UUID villageId) {
-        EconomyDatabase db = get();
+        EconomyDatabase db = instance;
         if (db == null || villageId == null) {
             return null;
         }
@@ -87,7 +82,7 @@ public final class EconomyDatabaseManager {
     }
 
     public static synchronized boolean deleteVillage(UUID villageId) {
-        EconomyDatabase db = get();
+        EconomyDatabase db = instance;
         if (db == null || villageId == null) {
             return false;
         }
@@ -100,7 +95,7 @@ public final class EconomyDatabaseManager {
     }
 
     public static synchronized void syncVillageToDatabase(VillageEconomy economy) {
-        EconomyDatabase db = get();
+        EconomyDatabase db = instance;
         if (db == null || economy == null) {
             return;
         }
@@ -126,6 +121,10 @@ public final class EconomyDatabaseManager {
                 Item item = BuiltInRegistries.ITEM.get(itemId);
                 if (item == null || item == Items.AIR) {
                     continue;
+                }
+                if(stock==0)
+                {
+                	continue;
                 }
 
                 EconomyDatabase.BaselinePrice base = db.getBaselinePrice(itemId);
@@ -160,7 +159,7 @@ public final class EconomyDatabaseManager {
             List<EconomyDatabase.VillageVillagerSnapshot> snapshots,
             boolean pruneMissingFromVillage
     ) {
-        EconomyDatabase db = get();
+        EconomyDatabase db = instance;
         if (db == null || villageId == null) {
             return false;
         }
@@ -174,7 +173,7 @@ public final class EconomyDatabaseManager {
     }
 
     public static synchronized List<EconomyDatabase.VillageVillagerSnapshot> getVillageVillagers(UUID villageId) {
-        EconomyDatabase db = get();
+        EconomyDatabase db = instance;
         if (db == null || villageId == null) {
             return List.of();
         }
@@ -185,7 +184,22 @@ public final class EconomyDatabaseManager {
             return List.of();
         }
     }
+    
+    public static EconomyDatabase get() {
+		return instance;
+	}
 
+	public static void setInstance(EconomyDatabase instance) {
+		EconomyDatabaseManager.instance = instance;
+	}
+    
+    @SubscribeEvent
+    public static synchronized void onServerStopping(ServerStoppingEvent event)
+    {
+        ServerLevel overworld = event.getServer().overworld();
+        VillageEconomySaveData.get(overworld).markEconomyDirty();
+    }
+    
     @SubscribeEvent
     public static synchronized void onServerStopped(ServerStoppedEvent event) {
         if (instance != null) {

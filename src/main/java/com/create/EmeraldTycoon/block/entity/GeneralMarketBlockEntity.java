@@ -49,7 +49,6 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
     @Nullable
     public VillageEconomy syncAndGetEconomy(ServerLevel level) {
-        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
 
         // 1. Validate existing bell link or search for a nearby bell
@@ -175,7 +174,6 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
     @Nullable
     public BlockPos linkNearestBell(ServerLevel level) {
-        EconomyDatabaseManager.initialize();
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         saveData.registerMarketPos(this.worldPosition);
 
