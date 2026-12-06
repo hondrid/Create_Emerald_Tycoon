@@ -21,120 +21,28 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class MarketPricingEngine {
     private MarketPricingEngine() {}
-
-    private static final Map<ResourceLocation, Long> OVERRIDE_BASE_FRAGMENTS = new ConcurrentHashMap<>();
     
-    private static final TagKey<Item> TAG_STORAGE_BLOCKS = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "storage_blocks"));
-    private static final TagKey<Item> TAG_INGOTS = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "ingots"));
-    private static final TagKey<Item> TAG_GEMS = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "gems"));
-    private static final TagKey<Item> TAG_RAW_MATERIALS = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "raw_materials"));
-    private static final TagKey<Item> TAG_ORES = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "ores"));
-    private static final TagKey<Item> TAG_COBBLESTONES = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("c", "cobblestones"));
-    
-    public static long computeProceduralBaseFragments(ItemStack stack, MarketCategory category) {
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        Long override = OVERRIDE_BASE_FRAGMENTS.get(itemId);
-        if (override != null) {
-            return override;
-        }
-
-        double base = category.defaultBaseFragments();
-
-        // 1. Food component scaling (nutrition + saturation)
-        FoodProperties food = stack.get(DataComponents.FOOD);
-        if (food != null) {
-            double foodScore = food.nutrition() * 3.0 + food.saturation() * 8.0;
-            base = Math.max(6.0, foodScore);
-        } else if (category == MarketCategory.FOOD) {
-            base = Math.max(9.0, base * 0.75);
-        }
-
-        // 2. Common tag anchors for vanilla + modded materials
-        if (stack.is(TAG_STORAGE_BLOCKS) || stack.is(Tags.Items.STORAGE_BLOCKS)) {
-            base = Math.max(base, 144.0);
-        } else if (stack.is(TAG_GEMS) || stack.is(Tags.Items.GEMS)) {
-            base = Math.max(base, 81.0);
-        } else if (stack.is(TAG_INGOTS) || stack.is(Tags.Items.INGOTS)) {
-            base = Math.max(base, 36.0);
-        } else if (stack.is(TAG_ORES) || stack.is(Tags.Items.ORES)) {
-            base = Math.max(base, 27.0);
-        } else if (stack.is(TAG_RAW_MATERIALS) || stack.is(Tags.Items.RAW_MATERIALS)) {
-            base = Math.max(base, 24.0);
-        } else if (stack.is(ItemTags.LOGS)) {
-            base = Math.max(base, 12.0);
-        } else if (stack.is(ItemTags.PLANKS)) {
-            base = Math.max(base, 4.0);
-        } else if (stack.is(TAG_COBBLESTONES) || stack.is(Tags.Items.COBBLESTONES)) {
-            base = Math.max(base, 3.0);
-        }
-
-        // 3. Durability scaling for tools, weapons, and armor
-        Integer maxDamage = stack.get(DataComponents.MAX_DAMAGE);
-        if (maxDamage != null && maxDamage > 0) {
-            double durabilityBonus = Math.sqrt(maxDamage) * 2.5;
-            base = Math.max(base, 27.0) + durabilityBonus;
-        }
-
-        // 4. Stack-size anchor for items that stack to less than 64 (e.g., 16-stack items)
-        int maxStack = stack.getMaxStackSize();
-        if (maxStack > 1 && maxStack < 64) {
-            base *= (64.0 / maxStack) * 0.65;
-        }
-
-        // 5. Rarity multiplier
-        Rarity rarity = stack.getOrDefault(DataComponents.RARITY, Rarity.COMMON);
-        base *= rarityMultiplier(rarity);
-
-        return Math.max(1L, Math.round(base));
-    }
-    
-    private static double rarityMultiplier(Rarity rarity) {
-        return switch (rarity) {
-            case COMMON -> 1.0;
-            case UNCOMMON -> 1.35;
-            case RARE -> 1.85;
-            case EPIC -> 2.75;
-        };
-    }
-    
-    public static long calculateInputPriceFragments(
-            VillageEconomy economy,
-            ItemStack stack,
-            MarketCategory.BiomeMultipliers biomeMults,
-            Map<VillagerProfession, Integer> census
-    ) {
-        MarketCategory category = MarketCategory.classify(stack);
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        int currentStock = economy.getItemStock(itemId);
-
-        double unitValue = computeRawUnitValue(economy, category, currentStock, biomeMults, census);
-        double spread = EmeraldTycoonConfig.INPUT_SPREAD.get();
-        return Math.max(1L, Math.round(unitValue * spread));
+    public static long calculateInputPriceFragments(VillageEconomy economy, ItemStack stack,
+            MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
+        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
+        int stock = economy.getItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        double unitValue = computeRawUnitValue(economy, entry, stock, biomeMults, census);
+        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
     }
 
-    public static long calculateExportPriceFragments(
-            VillageEconomy economy,
-            ItemStack stack,
-            MarketCategory.BiomeMultipliers biomeMults,
-            Map<VillagerProfession, Integer> census
-    ) {
-        MarketCategory category = MarketCategory.classify(stack);
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        int currentStock = economy.getItemStock(itemId);
-
-        double unitValue = computeRawUnitValue(economy, category, currentStock, biomeMults, census);
-        double spread = EmeraldTycoonConfig.EXPORT_SPREAD.get();
-        return Math.max(1L, Math.round(unitValue * spread));
+    public static long calculateExportPriceFragments(VillageEconomy economy, ItemStack stack,
+            MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
+        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
+        int stock = economy.getItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        double unitValue = computeRawUnitValue(economy, entry, stock, biomeMults, census);
+        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
     }
 
-    private static double computeRawUnitValue(
-            VillageEconomy economy,
-            MarketCategory category,
-            int currentStock,
-            MarketCategory.BiomeMultipliers biomeMults,
-            Map<VillagerProfession, Integer> census
-    ) {
-        long baseFragments = category.defaultBaseFragments();
+
+    private static double computeRawUnitValue(VillageEconomy economy, PriceCatalog.PriceEntry entry,
+            int currentStock, MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
+        MarketCategory category = entry.category();
+        long baseFragments = entry.base();
         int villagers = Math.max(1, economy.getVillagerCount());
 
         int targetStock = switch (category) {
@@ -160,7 +68,7 @@ public final class MarketPricingEngine {
         float comfortMult = economy.getComfortMultiplier();
         float moodMult = economy.getMoodState().priceMultiplier();
 
-        return baseFragments * scarcityMult * professionMult * biomeMult * comfortMult * moodMult;
+        return entry.clamp(baseFragments * scarcityMult * professionMult * biomeMult * comfortMult * moodMult);
     }
 
     private static float computeProfessionDemandModifier(

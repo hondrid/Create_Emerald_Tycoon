@@ -39,7 +39,7 @@ public final class VillageMarketUpdater {
      * Runs lazy daily catch-up if needed.
      * Returns {@code true} if the village remains active, or {@code false} if it had zero
      * villagers and was deleted.
-     */
+     
     public static boolean runLazyUpdateIfNeeded(ServerLevel level, BlockPos marketPos, VillageEconomy economy) {
         int currentDay = (int) (level.getDayTime() / 24000L);
         int lastDay = economy.getLastUpdatedDay();
@@ -91,7 +91,7 @@ public final class VillageMarketUpdater {
         EconomyDatabaseManager.syncVillageToDatabase(economy);
         saveData.markEconomyDirty();
         return true;
-    }
+    }*/
 
     /**
      * Recomputes comfort multiplier and mood state from current food stock, total stock,
@@ -121,7 +121,7 @@ public final class VillageMarketUpdater {
     /**
      * Syncs the economy to SQLite and pushes full market state (including biome and daily
      * category demand multipliers) to any player currently viewing this market's menu.
-     */
+     
     public static void pushMarketSync(
             ServerLevel level,
             BlockPos marketPos,
@@ -141,7 +141,7 @@ public final class VillageMarketUpdater {
                 menu.syncToPlayer(player, economy, census, biomeMults, statusMessage);
             }
         }
-    }
+    }*/
 
     public static Map<VillagerProfession, Integer> scanVillageCensus(ServerLevel level, BlockPos center) {
         double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();

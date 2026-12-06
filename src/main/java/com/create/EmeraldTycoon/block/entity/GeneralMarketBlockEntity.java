@@ -44,7 +44,6 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         blockEntity.tickCooldown = 0;
 
         VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
-        blockEntity.syncAndGetEconomy(serverLevel);
     }
 
     @Nullable
@@ -87,15 +86,6 @@ public class GeneralMarketBlockEntity extends BlockEntity {
             economy = VillageEconomy.loadFromDatabase(this.villageId, (int) (level.getDayTime() / 24000L));
         }
         if (economy == null) {
-            this.villageId = null;
-            this.linkedBellPos = null;
-            setChanged();
-            return null;
-        }
-
-        // 2. Run lazy daily update and wipe stale link if the village reached 0 villagers
-        boolean villageExists = VillageMarketUpdater.runLazyUpdateIfNeeded(level, this.worldPosition, economy);
-        if (!villageExists) {
             this.villageId = null;
             this.linkedBellPos = null;
             setChanged();

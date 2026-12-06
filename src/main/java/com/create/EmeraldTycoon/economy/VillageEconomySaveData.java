@@ -184,11 +184,12 @@ public class VillageEconomySaveData extends SavedData {
         return Collections.unmodifiableMap(economies);
     }
 
+    public void flushDirtyEconomies() {
+        EconomyDatabaseManager.flush(economies.values());
+    }
+
     public void markEconomyDirty() {
-        for (VillageEconomy economy : economies.values()) {
-            EconomyDatabaseManager.syncVillageToDatabase(economy);
-        }
-        setDirty();
+        setDirty();   // no database work here any more
     }
 
     @Override

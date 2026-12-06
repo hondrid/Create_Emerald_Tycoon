@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.block.ImportBlock;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
+import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
@@ -111,7 +112,7 @@ public class ImportBlockEntity extends BlockEntity {
                 com.create.EmeraldTycoon.economy.VillageEconomySaveData.get(level).markEconomyDirty();
             } else {
                 MarketCategory category = MarketCategory.classify(extracted);
-                long unitFragments = MarketPricingEngine.computeProceduralBaseFragments(extracted, category);
+                long unitFragments = PriceCatalog.resolve(extracted).base();
                 addLocalFallbackFragments(unitFragments * (long) count);
             }
         }

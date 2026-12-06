@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.economy.db;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
@@ -18,12 +19,14 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -53,14 +56,7 @@ public final class EconomyDatabaseManager {
                     .resolve("emeraldtycoon")
                     .resolve("economy");
             EconomyDatabase db = new EconomyDatabase(economyDir);
-            db.seedAllRegisteredItems();
-            int overrides = db.applyJsonOverrides();
             instance = db;
-            LOGGER.info(
-                    "Initialized EmeraldTycoon economy DB at {} ({} JSON overrides applied).",
-                    economyDir,
-                    overrides
-            );
         } catch (Exception e) {
             LOGGER.error("Failed to initialize EmeraldTycoon EconomyDatabase", e);
         }
@@ -94,62 +90,21 @@ public final class EconomyDatabaseManager {
         }
     }
 
-    public static synchronized void syncVillageToDatabase(VillageEconomy economy) {
-        EconomyDatabase db = instance;
-        if (db == null || economy == null) {
-            return;
-        }
-
+    public static synchronized int flush(Collection<VillageEconomy> economies) {
+        EconomyDatabase db = get();
+        if (db == null) return 0;
         try {
-            db.upsertVillageState(
-                    economy.getVillageId(),
-                    economy.getEmeraldFragments(),
-                    economy.getComfortMultiplier(),
-                    economy.getMoodState().name(),
-                    economy.areExportsBlocked(),
-                    economy.getVillagerCount(),
-                    economy.getBedCount(),
-                    economy.getLastUpdatedDay()
-            );
-
-            for (Map.Entry<ResourceLocation, Integer> entry : economy.getAllItemStock().entrySet()) {
-                ResourceLocation itemId = entry.getKey();
-                if (itemId == null) {
-                    continue;
-                }
-                int stock = entry.getValue() != null ? entry.getValue() : 0;
-                Item item = BuiltInRegistries.ITEM.get(itemId);
-                if (item == null || item == Items.AIR) {
-                    continue;
-                }
-                if(stock==0)
-                {
-                	continue;
-                }
-
-                EconomyDatabase.BaselinePrice base = db.getBaselinePrice(itemId);
-                long baseBuy = base != null ? base.baseBuyFragments() : 6L;
-                long baseSell = base != null ? base.baseSellFragments() : 4L;
-
-                float scarcity = stock <= 4 ? 1.35f : (stock >= 32 ? 0.80f : 1.0f);
-                float moodMult = economy.getMoodState().priceMultiplier();
-                float comfortAdj = Math.max(0.75f, Math.min(1.25f, 2.0f - economy.getComfortMultiplier()));
-
-                long unitBuy = Math.max(1L, Math.round(baseBuy * scarcity * moodMult * comfortAdj));
-                long unitSell = Math.max(1L, Math.round(baseSell * scarcity * moodMult));
-                int demandQty = Math.max(0, 16 - stock);
-
-                db.upsertVillageItem(
-                        economy.getVillageId(),
-                        itemId,
-                        stock,
-                        demandQty,
-                        unitBuy,
-                        unitSell
-                );
-            }
+            return db.flush(economies);
         } catch (SQLException e) {
-            LOGGER.error("Failed syncing village {} to EconomyDatabase", economy.getVillageId(), e);
+            LOGGER.error("Failed flushing village economies", e);
+            return 0;
+        }
+    }
+
+    /** Kept so existing calls compile; it now only writes when the economy is dirty. */
+    public static void syncVillageToDatabase(VillageEconomy economy) {
+        if (economy != null && economy.isDirty()) {
+            flush(List.of(economy));
         }
     }
 
@@ -196,8 +151,12 @@ public final class EconomyDatabaseManager {
     @SubscribeEvent
     public static synchronized void onServerStopping(ServerStoppingEvent event)
     {
-        ServerLevel overworld = event.getServer().overworld();
-        VillageEconomySaveData.get(overworld).markEconomyDirty();
+        ServerLevel overworld = event.getServer().getLevel(Level.OVERWORLD);
+        if (overworld != null) {
+            VillageEconomySaveData data = VillageEconomySaveData.get(overworld);
+            data.flushDirtyEconomies();
+            data.setDirty();
+        }
     }
     
     @SubscribeEvent
@@ -212,4 +171,17 @@ public final class EconomyDatabaseManager {
             }
         }
     }
+    
+    private static final int FLUSH_INTERVAL_TICKS = 600; // 30 s
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (server.getTickCount() % FLUSH_INTERVAL_TICKS != 0) return;
+        ServerLevel overworld = server.getLevel(Level.OVERWORLD);
+        if (overworld != null) {
+            VillageEconomySaveData.get(overworld).flushDirtyEconomies();
+        }
+    }
+
 }

@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
+import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
@@ -148,7 +149,7 @@ public class ExportBlockEntity extends BlockEntity {
             } else {
                 // Standalone fallback mode when out of range of a General Market
                 MarketCategory category = MarketCategory.classify(filter);
-                long unitCost = MarketPricingEngine.computeProceduralBaseFragments(filter, category);
+                long unitCost = PriceCatalog.resolve(filter).base();
                 long affordableCount = unitCost > 0L ? (localFallbackFragments / unitCost) : requestedAmount;
                 int candidateCount = (int) Math.min(requestedAmount, affordableCount);
                 if (candidateCount <= 0) {

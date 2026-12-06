@@ -108,25 +108,14 @@ public record DenominationTransactionPayload(
                     }
                 }
             }
-
-            if (changed) {
-                syncTargetToStorage(serverLevel, target);
-            }
-
+            
             player.inventoryMenu.broadcastChanges();
             menu.syncBalanceToPlayer(player, target.getFragments(), target.isLinkedToVillage());
         });
     }
 
-    private static void syncTargetToStorage(ServerLevel level, EmeraldBankTarget target) {
-        VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
-        if (target.isLinkedToVillage() && target.getVillageId() != null) {
-            VillageEconomy economy = saveData.getEconomy((UUID) target.getVillageId());
-            if (economy != null) {
-                EconomyDatabaseManager.syncVillageToDatabase(economy);
-            }
-        }
-        saveData.markEconomyDirty();
+    private static void syncTargetToStorage(ServerLevel level) {
+    	VillageEconomySaveData.get(level).markEconomyDirty();
     }
 
     private static int countMatchingUnits(Inventory inv, EmeraldDenomination denom) {

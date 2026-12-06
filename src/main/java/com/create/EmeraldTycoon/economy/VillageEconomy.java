@@ -8,8 +8,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public class VillageEconomy {
@@ -54,9 +56,11 @@ public class VillageEconomy {
         }
     }
 
+    private boolean stateDirty;
     private final UUID villageId;
     private long emeraldFragments;
     private final Map<ResourceLocation, Integer> itemStock = new HashMap<>();
+    private final Set<ResourceLocation> dirtyItems = new HashSet<>();
     private float comfortMultiplier = 1.0f;
     private MoodState moodState = MoodState.NORMAL;
     private int lastUpdatedDay;
@@ -69,6 +73,7 @@ public class VillageEconomy {
         this.lastUpdatedDay = currentDay;
         this.villagerCount = 0;
         this.bedCount = 0;
+        this.stateDirty = true;
     }
 
     public VillageEconomy(
@@ -109,12 +114,7 @@ public class VillageEconomy {
                     state.villagerCount(),
                     state.bedCount()
             );
-            for (EconomyDatabase.MarketItemRow row : db.getSellableStock(villageId, 512)) {
-                ResourceLocation itemId = ResourceLocation.tryParse(row.itemId());
-                if (itemId != null && row.stock() > 0) {
-                    economy.itemStock.put(itemId, row.stock());
-                }
-            }
+            economy.itemStock.putAll(db.loadItems(villageId));
             return economy;
         } catch (Exception ignored) {
             return null;
@@ -135,7 +135,11 @@ public class VillageEconomy {
 
     public void addEmeraldFragments(long amount) {
         if (amount > 0L) {
-            this.emeraldFragments = saturatingAdd(this.emeraldFragments, amount);
+        	boolean success = emeraldsAdd(amount);
+            if(success)
+            {
+            	setDirty();
+            }
         }
     }
 
@@ -143,6 +147,7 @@ public class VillageEconomy {
         if (amount <= 0L) return true;
         if (this.emeraldFragments < amount) return false;
         this.emeraldFragments -= amount;
+        setDirty();
         return true;
     }
 
@@ -151,6 +156,7 @@ public class VillageEconomy {
     }
 
     public void addItemStock(ResourceLocation itemId, int delta) {
+    	dirtyItems.add(itemId);
         if (delta == 0) return;
         int next = Math.max(0, getItemStock(itemId) + delta);
         if (next == 0) {
@@ -161,6 +167,7 @@ public class VillageEconomy {
     }
 
     public boolean removeItemStock(ResourceLocation itemId, int amount) {
+    	dirtyItems.add(itemId);
         if (amount <= 0) return true;
         int current = getItemStock(itemId);
         if (current < amount) return false;
@@ -183,6 +190,7 @@ public class VillageEconomy {
 
     public void setComfortMultiplier(float comfortMultiplier) {
         this.comfortMultiplier = Math.max(0.1f, comfortMultiplier);
+        setDirty();
     }
 
     public MoodState getMoodState() {
@@ -191,6 +199,7 @@ public class VillageEconomy {
 
     public void setMoodState(MoodState moodState) {
         this.moodState = moodState != null ? moodState : MoodState.NORMAL;
+        setDirty();
     }
 
     public boolean areExportsBlocked() {
@@ -203,6 +212,7 @@ public class VillageEconomy {
 
     public void setLastUpdatedDay(int lastUpdatedDay) {
         this.lastUpdatedDay = lastUpdatedDay;
+        setDirty();
     }
 
     public int getVillagerCount() {
@@ -211,6 +221,7 @@ public class VillageEconomy {
 
     public void setVillagerCount(int villagerCount) {
         this.villagerCount = Math.max(0, villagerCount);
+        setDirty();
     }
 
     public int getBedCount() {
@@ -219,14 +230,48 @@ public class VillageEconomy {
 
     public void setBedCount(int bedCount) {
         this.bedCount = Math.max(0, bedCount);
+        setDirty();
     }
 
     public Map<VillagerProfession, Integer> getTrackedItems() {
         return Collections.emptyMap();
     }
 
-    private static long saturatingAdd(long a, long b) {
-        long sum = a + b;
-        return ((a ^ sum) & (b ^ sum)) < 0L ? Long.MAX_VALUE : sum;
+    private boolean emeraldsAdd(long a) {
+        long sum = a + this.emeraldFragments;
+        boolean success = sum > Long.MAX_VALUE;
+        if(success)
+        {
+        	this.emeraldFragments += a;
+        }
+        return success;		
+    }
+    
+    public boolean isDirty() { 
+    	return stateDirty || !dirtyItems.isEmpty(); 
+    }
+    public boolean isStateDirty() { 
+    	return stateDirty; 
+    }
+    
+    public void setDirty()
+    {
+    	if(!stateDirty)
+    	{
+    		stateDirty = true;
+    	}
+    }
+    
+    public Map<ResourceLocation, Integer> snapshotDirtyItems() {
+        Map<ResourceLocation, Integer> out = new HashMap<>(dirtyItems.size());
+        for (ResourceLocation id : dirtyItems) {
+            out.put(id, itemStock.getOrDefault(id, 0));
+        }
+        return out;
+    }
+
+    public void clearDirty() {
+        stateDirty = false;
+        dirtyItems.clear();
     }
 }

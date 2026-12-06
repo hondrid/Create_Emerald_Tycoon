@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.economy.db;
 
+import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -30,6 +31,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,13 +43,6 @@ public final class EconomyDatabase implements AutoCloseable {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    public record BaselinePrice(
-            String itemId,
-            long baseBuyFragments,
-            long baseSellFragments,
-            String source
-    ) {}
-
     public record VillageStateRow(
             UUID villageId,
             long emeraldFragments,
@@ -56,14 +52,6 @@ public final class EconomyDatabase implements AutoCloseable {
             int villagerCount,
             int bedCount,
             int lastUpdatedDay
-    ) {}
-
-    public record MarketItemRow(
-            String itemId,
-            int stock,
-            int demandQty,
-            long unitBuyFragments,
-            long unitSellFragments
     ) {}
 
     public record VillagerTradeRecord(
@@ -153,26 +141,34 @@ public final class EconomyDatabase implements AutoCloseable {
         String jdbcUrl = "jdbc:sqlite:" + this.dbPath.toAbsolutePath();
         this.conn = DriverManager.getConnection(jdbcUrl);
         initSchema();
-        createSampleOverrideIfMissing();
     }
 
     private void initSchema() throws SQLException {
         try (Statement st = conn.createStatement()) {
+        	int version = 0;
+        	try (ResultSet rs = st.executeQuery("PRAGMA user_version;")) {
+        	    if (rs.next()) version = rs.getInt(1);
+        	}
+        	if (version < 2) {
+        	    st.execute("DROP TABLE IF EXISTS village_market_items;");
+        	    st.execute("DROP TABLE IF EXISTS baseline_prices;");
+        	}
             st.execute("PRAGMA journal_mode = WAL;");
             st.execute("PRAGMA synchronous = NORMAL;");
             st.execute("PRAGMA foreign_keys = ON;");
             st.execute("PRAGMA busy_timeout = 5000;");
 
             st.execute("""
-                CREATE TABLE IF NOT EXISTS baseline_prices (
-                    item_id             TEXT PRIMARY KEY,
-                    base_buy_fragments  INTEGER NOT NULL CHECK (base_buy_fragments >= 1),
-                    base_sell_fragments INTEGER NOT NULL CHECK (base_sell_fragments >= 1),
-                    source              TEXT NOT NULL DEFAULT 'default',
-                    updated_at_epoch_ms INTEGER NOT NULL
-                );
-            """);
-
+            	    CREATE TABLE IF NOT EXISTS village_market_items (
+            	        village_id TEXT NOT NULL,
+            	        item_id    TEXT NOT NULL,
+            	        stock      INTEGER NOT NULL CHECK (stock > 0),
+            	        PRIMARY KEY (village_id, item_id),
+            	        FOREIGN KEY (village_id) REFERENCES village_state(village_id) ON DELETE CASCADE
+            	    ) WITHOUT ROWID;
+            	""");
+            st.execute("PRAGMA user_version = 2;");
+            
             st.execute("""
                 CREATE TABLE IF NOT EXISTS village_state (
                     village_id         TEXT PRIMARY KEY,
@@ -183,20 +179,6 @@ public final class EconomyDatabase implements AutoCloseable {
                     villager_count     INTEGER NOT NULL DEFAULT 0 CHECK (villager_count >= 0),
                     bed_count          INTEGER NOT NULL DEFAULT 0 CHECK (bed_count >= 0),
                     last_updated_day   INTEGER NOT NULL DEFAULT 0
-                );
-            """);
-
-            st.execute("""
-                CREATE TABLE IF NOT EXISTS village_market_items (
-                    village_id          TEXT NOT NULL,
-                    item_id             TEXT NOT NULL,
-                    stock               INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
-                    demand_qty          INTEGER NOT NULL DEFAULT 0 CHECK (demand_qty >= 0),
-                    unit_buy_fragments  INTEGER NOT NULL CHECK (unit_buy_fragments >= 1),
-                    unit_sell_fragments INTEGER NOT NULL CHECK (unit_sell_fragments >= 1),
-                    PRIMARY KEY (village_id, item_id),
-                    FOREIGN KEY (village_id) REFERENCES village_state(village_id) ON DELETE CASCADE,
-                    FOREIGN KEY (item_id) REFERENCES baseline_prices(item_id) ON DELETE CASCADE
                 );
             """);
 
@@ -233,8 +215,6 @@ public final class EconomyDatabase implements AutoCloseable {
                 );
             """);
 
-            st.execute("CREATE INDEX IF NOT EXISTS idx_vmi_stock ON village_market_items(village_id, stock);");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_vmi_demand ON village_market_items(village_id, demand_qty);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_village_villagers_village ON village_villagers(village_id);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_villager ON villager_trades(villager_uuid);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_village ON villager_trades(village_id);");
@@ -260,153 +240,6 @@ public final class EconomyDatabase implements AutoCloseable {
         if (!columns.contains("exports_blocked")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("ALTER TABLE village_state ADD COLUMN exports_blocked INTEGER NOT NULL DEFAULT 0;");
-            }
-        }
-    }
-
-    private void createSampleOverrideIfMissing() {
-        Path sampleFile = this.directory.resolve("price_overrides.example.json");
-        if (Files.exists(sampleFile)) {
-            return;
-        }
-        String sample = """
-                {
-                  "minecraft:bread": {
-                    "base_buy_fragments": 6,
-                    "base_sell_fragments": 4
-                  },
-                  "minecraft:iron_ingot": {
-                    "base_buy_fragments": 18,
-                    "base_sell_fragments": 13
-                  }
-                }
-                """;
-        try {
-            Files.writeString(sampleFile, sample, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            LOGGER.warn("Could not write example price override JSON at {}", sampleFile, e);
-        }
-    }
-
-    public void seedAllRegisteredItems() throws SQLException {
-        String sql = """
-                INSERT OR IGNORE INTO baseline_prices
-                    (item_id, base_buy_fragments, base_sell_fragments, source, updated_at_epoch_ms)
-                VALUES (?, ?, ?, 'default', ?);
-                """;
-
-        long now = System.currentTimeMillis();
-        boolean prevAutoCommit = conn.getAutoCommit();
-        conn.setAutoCommit(false);
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (var entry : BuiltInRegistries.ITEM.entrySet()) {
-                ResourceLocation id = entry.getKey().location();
-                Item item = entry.getValue();
-                if (item == null || item == Items.AIR) {
-                    continue;
-                }
-                long buy = arbitraryDefaultBuy(item);
-                long sell = Math.max(1L, Math.round(buy * 0.75));
-                ps.setString(1, id.toString());
-                ps.setLong(2, buy);
-                ps.setLong(3, sell);
-                ps.setLong(4, now);
-                ps.addBatch();
-            }
-            ps.executeBatch();
-            conn.commit();
-        } catch (SQLException e) {
-            conn.rollback();
-            throw e;
-        } finally {
-            conn.setAutoCommit(prevAutoCommit);
-        }
-    }
-
-    public int applyJsonOverrides() throws SQLException, IOException {
-        String upsertSql = """
-                INSERT INTO baseline_prices
-                    (item_id, base_buy_fragments, base_sell_fragments, source, updated_at_epoch_ms)
-                VALUES (?, ?, ?, 'json_override', ?)
-                ON CONFLICT(item_id) DO UPDATE SET
-                    base_buy_fragments  = excluded.base_buy_fragments,
-                    base_sell_fragments = excluded.base_sell_fragments,
-                    source              = 'json_override',
-                    updated_at_epoch_ms = excluded.updated_at_epoch_ms;
-                """;
-
-        int appliedCount = 0;
-        long now = System.currentTimeMillis();
-
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(this.directory, "*.json")) {
-            for (Path jsonPath : stream) {
-                String fileName = jsonPath.getFileName().toString();
-                if (fileName.endsWith(".example.json")) {
-                    continue;
-                }
-
-                JsonObject root;
-                try (Reader reader = Files.newBufferedReader(jsonPath, StandardCharsets.UTF_8)) {
-                    JsonElement parsed = JsonParser.parseReader(reader);
-                    if (!parsed.isJsonObject()) {
-                        continue;
-                    }
-                    root = parsed.getAsJsonObject();
-                }
-
-                boolean prevAutoCommit = conn.getAutoCommit();
-                conn.setAutoCommit(false);
-                try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
-                    for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
-                        String itemId = entry.getKey();
-                        ResourceLocation parsedId = ResourceLocation.tryParse(itemId);
-                        if (parsedId == null || !entry.getValue().isJsonObject()) {
-                            continue;
-                        }
-                        JsonObject obj = entry.getValue().getAsJsonObject();
-                        if (!obj.has("base_buy_fragments")) {
-                            continue;
-                        }
-                        long buy = Math.max(1L, obj.get("base_buy_fragments").getAsLong());
-                        long sell = obj.has("base_sell_fragments")
-                                ? Math.max(1L, obj.get("base_sell_fragments").getAsLong())
-                                : Math.max(1L, Math.round(buy * 0.75));
-
-                        ps.setString(1, parsedId.toString());
-                        ps.setLong(2, buy);
-                        ps.setLong(3, sell);
-                        ps.setLong(4, now);
-                        ps.addBatch();
-                        appliedCount++;
-                    }
-                    ps.executeBatch();
-                    conn.commit();
-                } catch (SQLException e) {
-                    conn.rollback();
-                    throw e;
-                } finally {
-                    conn.setAutoCommit(prevAutoCommit);
-                }
-            }
-        }
-        return appliedCount;
-    }
-
-    @Nullable
-    public BaselinePrice getBaselinePrice(ResourceLocation itemId) throws SQLException {
-        String sql = "SELECT item_id, base_buy_fragments, base_sell_fragments, source FROM baseline_prices WHERE item_id = ?;";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, itemId.toString());
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return null;
-                }
-                return new BaselinePrice(
-                        rs.getString("item_id"),
-                        rs.getLong("base_buy_fragments"),
-                        rs.getLong("base_sell_fragments"),
-                        rs.getString("source")
-                );
             }
         }
     }
@@ -509,35 +342,6 @@ public final class EconomyDatabase implements AutoCloseable {
             ps.setInt(6, Math.max(0, villagerCount));
             ps.setInt(7, Math.max(0, bedCount));
             ps.setInt(8, lastUpdatedDay);
-            ps.executeUpdate();
-        }
-    }
-
-    public void upsertVillageItem(
-            UUID villageId,
-            ResourceLocation itemId,
-            int stock,
-            int demandQty,
-            long unitBuyFragments,
-            long unitSellFragments
-    ) throws SQLException {
-        String sql = """
-                INSERT INTO village_market_items
-                    (village_id, item_id, stock, demand_qty, unit_buy_fragments, unit_sell_fragments)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(village_id, item_id) DO UPDATE SET
-                    stock               = excluded.stock,
-                    demand_qty          = excluded.demand_qty,
-                    unit_buy_fragments  = excluded.unit_buy_fragments,
-                    unit_sell_fragments = excluded.unit_sell_fragments;
-                """;
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, villageId.toString());
-            ps.setString(2, itemId.toString());
-            ps.setInt(3, Math.max(0, stock));
-            ps.setInt(4, Math.max(0, demandQty));
-            ps.setLong(5, Math.max(1L, unitBuyFragments));
-            ps.setLong(6, Math.max(1L, unitSellFragments));
             ps.executeUpdate();
         }
     }
@@ -728,67 +532,93 @@ public final class EconomyDatabase implements AutoCloseable {
         return result;
     }
 
-    public List<MarketItemRow> getSellableStock(UUID villageId, int limit) throws SQLException {
-        String sql = """
-                SELECT item_id, stock, demand_qty, unit_buy_fragments, unit_sell_fragments
-                FROM village_market_items
-                WHERE village_id = ? AND stock > 0
-                ORDER BY stock DESC, item_id ASC
-                LIMIT ?;
-                """;
-        List<MarketItemRow> rows = new ArrayList<>();
+    public synchronized Map<ResourceLocation, Integer> loadItems(UUID villageId) throws SQLException {
+        Map<ResourceLocation, Integer> out = new HashMap<>();
+        String sql = "SELECT item_id, stock FROM village_market_items WHERE village_id = ?;";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, villageId.toString());
-            ps.setInt(2, Math.max(1, limit));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    rows.add(new MarketItemRow(
-                            rs.getString("item_id"),
-                            rs.getInt("stock"),
-                            rs.getInt("demand_qty"),
-                            rs.getLong("unit_buy_fragments"),
-                            rs.getLong("unit_sell_fragments")
-                    ));
+                    ResourceLocation id = ResourceLocation.tryParse(rs.getString("item_id"));
+                    // Rows for items from a removed mod stay in the file but aren't loaded
+                    if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
+                        out.put(id, rs.getInt("stock"));
+                    }
                 }
             }
         }
-        return rows;
+        return out;
     }
 
-    public List<MarketItemRow> getBuyableDemand(UUID villageId, int limit) throws SQLException {
-        String sql = """
-                SELECT item_id, stock, demand_qty, unit_buy_fragments, unit_sell_fragments
-                FROM village_market_items
-                WHERE village_id = ? AND demand_qty > 0
-                ORDER BY demand_qty DESC, item_id ASC
-                LIMIT ?;
+    /** Writes every dirty village in ONE transaction. Must run on the server thread. */
+    public synchronized int flush(Collection<VillageEconomy> economies) throws SQLException {
+        List<VillageEconomy> dirty = new ArrayList<>();
+        for (VillageEconomy e : economies) {
+            if (e.isDirty()) dirty.add(e);
+        }
+        if (dirty.isEmpty()) return 0;
+
+        String stateSql = """
+                INSERT INTO village_state
+                    (village_id, emerald_fragments, comfort_multiplier, mood_state,
+                     exports_blocked, villager_count, bed_count, last_updated_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(village_id) DO UPDATE SET
+                    emerald_fragments  = excluded.emerald_fragments,
+                    comfort_multiplier = excluded.comfort_multiplier,
+                    mood_state         = excluded.mood_state,
+                    exports_blocked    = excluded.exports_blocked,
+                    villager_count     = excluded.villager_count,
+                    bed_count          = excluded.bed_count,
+                    last_updated_day   = excluded.last_updated_day;
                 """;
-        List<MarketItemRow> rows = new ArrayList<>();
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, villageId.toString());
-            ps.setInt(2, Math.max(1, limit));
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    rows.add(new MarketItemRow(
-                            rs.getString("item_id"),
-                            rs.getInt("stock"),
-                            rs.getInt("demand_qty"),
-                            rs.getLong("unit_buy_fragments"),
-                            rs.getLong("unit_sell_fragments")
-                    ));
+        String upsertItem = """
+                INSERT INTO village_market_items (village_id, item_id, stock) VALUES (?, ?, ?)
+                ON CONFLICT(village_id, item_id) DO UPDATE SET stock = excluded.stock;
+                """;
+        String deleteItem = "DELETE FROM village_market_items WHERE village_id = ? AND item_id = ?;";
+
+        boolean prevAutoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try (PreparedStatement state = conn.prepareStatement(stateSql);
+             PreparedStatement up = conn.prepareStatement(upsertItem);
+             PreparedStatement del = conn.prepareStatement(deleteItem)) {
+            for (VillageEconomy e : dirty) {
+                String vid = e.getVillageId().toString();
+                if (e.isStateDirty()) {
+                    state.setString(1, vid);
+                    state.setLong(2, Math.max(0L, e.getEmeraldFragments()));
+                    state.setFloat(3, Math.max(0.1f, e.getComfortMultiplier()));
+                    state.setString(4, e.getMoodState().name());
+                    state.setInt(5, e.areExportsBlocked() ? 1 : 0);
+                    state.setInt(6, Math.max(0, e.getVillagerCount()));
+                    state.setInt(7, Math.max(0, e.getBedCount()));
+                    state.setInt(8, e.getLastUpdatedDay());
+                    state.addBatch();
+                }
+                for (Map.Entry<ResourceLocation, Integer> change : e.snapshotDirtyItems().entrySet()) {
+                    PreparedStatement target = change.getValue() > 0 ? up : del;
+                    target.setString(1, vid);
+                    target.setString(2, change.getKey().toString());
+                    if (change.getValue() > 0) target.setInt(3, change.getValue());
+                    target.addBatch();
                 }
             }
+            state.executeBatch();   // state rows first: item rows reference them
+            up.executeBatch();
+            del.executeBatch();     // sold-out items are deleted, which fixes the resurrection bug
+            conn.commit();
+        } catch (SQLException ex) {
+            conn.rollback();
+            throw ex;               // dirty flags stay set, so the next flush retries
+        } finally {
+            conn.setAutoCommit(prevAutoCommit);
         }
-        return rows;
+        dirty.forEach(VillageEconomy::clearDirty);
+        return dirty.size();
     }
-
-    private static long arbitraryDefaultBuy(Item item) {
-        int maxStack = Math.max(1, item.getDefaultMaxStackSize());
-        if (maxStack == 1) return 45L;
-        if (maxStack == 16) return 18L;
-        return 6L;
-    }
-
+    
+    
     @Override
     public void close() throws SQLException {
         if (!conn.isClosed()) {

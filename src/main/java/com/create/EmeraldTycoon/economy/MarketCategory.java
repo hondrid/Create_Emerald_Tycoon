@@ -1,5 +1,7 @@
 package com.create.EmeraldTycoon.economy;
 
+import com.create.EmeraldTycoon.EmeraldTycoonMain;
+
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
@@ -12,9 +14,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.neoforged.neoforge.common.Tags;
 
 public enum MarketCategory {
-    FOOD(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_food")), 18L),
-    RESOURCES(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_resources")), 27L),
-    GOODS(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("emeraldtycoon", "market_goods")), 45L);
+    FOOD(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "market_food")), 18L),
+    RESOURCES(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "market_resources")), 27L),
+    GOODS(TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "market_goods")), 45L);
 
     private final TagKey<Item> tag;
     private final long defaultBaseFragments;
