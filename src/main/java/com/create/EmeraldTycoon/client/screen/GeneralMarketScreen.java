@@ -152,13 +152,10 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     	applyTabButtonState();
 
     	PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-    	        this.menu.getMarketPos(),
-    	        GeneralMarketActionPayload.ActionType.SELECT_TAB,
-    	        tab.index,
-    	        0,
-    	        null,
-    	        0L
-    	));
+    			menu.getMarketPos(),
+    			GeneralMarketActionPayload.ActionType.SELECT_TAB,
+    			tab.index
+    			));
     }
 
     private void applyTabButtonState() {
@@ -832,13 +829,11 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         if (this.activeTab == Tab.TRADES && ++this.tradesRefreshTicks >= 20) {
             this.tradesRefreshTicks = 0;
             PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-                    this.menu.getMarketPos(),
-                    GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
-                    this.activeTab.index,
-                    0,
-                    null,
-                    0L
-            ));
+            		menu.getMarketPos(),
+            		GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
+            		activeTab.index
+            		));
+
         }
     }
 
@@ -847,6 +842,9 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         if (now - lastQuoteRequestMs < 1000L) return;
         lastQuoteRequestMs = now;
         PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-                this.menu.getMarketPos(), GeneralMarketActionPayload.ActionType.REFRESH_SYNC, 0, 0, null, 0L));
+        		menu.getMarketPos(),
+        		GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
+        		0
+        		));
     }
 }

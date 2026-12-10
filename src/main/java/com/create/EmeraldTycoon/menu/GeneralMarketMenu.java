@@ -748,6 +748,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     
     public void syncToPlayer(ServerPlayer player, @Nullable VillageEconomy economy,
 	            @Nullable ServerLevel level, String status) {
+    	this.statusMessage = status;
     	MarketCategory.BiomeMultipliers biomeMults = (level != null) ? BiomePriceManager.resolve(level.getBiome(this.marketPos)): null;
     	Map<VillagerProfession, Integer> census = (level != null && economy != null) ? VillageMarketUpdater.scanVillageCensus(level, this.marketPos): Map.of();
     	syncToPlayer(player, economy, census, biomeMults, status);
@@ -760,6 +761,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 			@Nullable MarketCategory.BiomeMultipliers biomeMults,
 			String status
 	) {
+		this.statusMessage = status;
 		float foodDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.FOOD) : 1.0f;
 		float resDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.RESOURCES) : 1.0f;
 		float goodsDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.GOODS) : 1.0f;

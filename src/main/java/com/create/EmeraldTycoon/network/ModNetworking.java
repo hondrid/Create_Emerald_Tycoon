@@ -8,7 +8,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
 public final class ModNetworking {
-    private static final String PROTOCOL_VERSION = "1";
+    // Bump whenever a payload's wire format changes
+    private static final String PROTOCOL_VERSION = "2";
 
     private ModNetworking() {}
 
@@ -16,52 +17,54 @@ public final class ModNetworking {
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(EmeraldTycoonMain.MODID).versioned(PROTOCOL_VERSION);
 
+        // ---- client -> server
         registrar.playToServer(
-                DenominationTransactionPayload.TYPE,
-                DenominationTransactionPayload.STREAM_CODEC,
-                DenominationTransactionPayload::handleServer
-        );
-
-        registrar.playToServer(
-                OpenDenominationsPayload.TYPE,
-                OpenDenominationsPayload.STREAM_CODEC,
-                OpenDenominationsPayload::handleOnServer
-        );
-
-        registrar.playToClient(
-                BalanceSyncPayload.TYPE,
-                BalanceSyncPayload.STREAM_CODEC,
-                BalanceSyncPayload::handleClient
-        );
-        
-        registrar.playToClient(
-                GeneralMarketSyncPayload.TYPE,
-                GeneralMarketSyncPayload.STREAM_CODEC,
-                GeneralMarketSyncPayload::handleClient
-        );
-        
-        registrar.playToServer(
-                GeneralMarketActionPayload.TYPE,
-                GeneralMarketActionPayload.STREAM_CODEC,
+        		GeneralMarketActionPayload.TYPE,
+        		GeneralMarketActionPayload.STREAM_CODEC,
                 GeneralMarketActionPayload::handleServer
-        );
+        		);
+        
+        registrar.playToServer(
+        		MarketScrollPayload.TYPE,
+        		MarketScrollPayload.STREAM_CODEC,
+                MarketScrollPayload::handleServer
+                );
+        
+        registrar.playToServer(
+        		FulfillTradePayload.TYPE,
+        		FulfillTradePayload.STREAM_CODEC,
+                FulfillTradePayload::handleServer
+                );
+        
+        registrar.playToServer(
+        		OpenDenominationsPayload.TYPE,
+        		OpenDenominationsPayload.STREAM_CODEC,
+                OpenDenominationsPayload::handleOnServer
+                );
+        
+        registrar.playToServer(
+        		DenominationTransactionPayload.TYPE,
+        		DenominationTransactionPayload.STREAM_CODEC,
+                DenominationTransactionPayload::handleServer
+                );
+
+        // ---- server -> client
+        registrar.playToClient(
+        		GeneralMarketSyncPayload.TYPE,
+        		GeneralMarketSyncPayload.STREAM_CODEC,
+                GeneralMarketSyncPayload::handleClient
+                );
         
         registrar.playToClient(
-                VillagerListPayload.TYPE,
-                VillagerListPayload.STREAM_CODEC,
+        		VillagerListPayload.TYPE,
+        		VillagerListPayload.STREAM_CODEC,
                 VillagerListPayload::handleClient
-        );
-
-        registrar.playToServer(
-                FulfillTradePayload.TYPE,
-                FulfillTradePayload.STREAM_CODEC,
-                FulfillTradePayload::handleServer
-        );
+                );
         
-        registrar.playToServer(
-                MarketScrollPayload.TYPE,
-                MarketScrollPayload.STREAM_CODEC,
-                MarketScrollPayload::handleMarketScroll
-            );
+        registrar.playToClient(
+        		BalanceSyncPayload.TYPE,
+        		BalanceSyncPayload.STREAM_CODEC,
+                BalanceSyncPayload::handleClient
+                );
     }
 }

@@ -137,13 +137,10 @@ public class VillageEconomy {
     }
 
     public void addEmeraldFragments(long amount) {
-        if (amount > 0L) {
-        	boolean success = emeraldsAdd(amount);
-            if(success)
-            {
-            	setDirty();
-            }
-        }
+        if (amount <= 0L) return;
+    	long sum = this.emeraldFragments + amount;
+    	emeraldFragments = sum < 0L ? Long.MAX_VALUE : sum;
+        setDirty(); 
     }
 
     public boolean removeEmeraldFragments(long amount) {
@@ -238,16 +235,6 @@ public class VillageEconomy {
 
     public Map<VillagerProfession, Integer> getTrackedItems() {
         return Collections.emptyMap();
-    }
-
-    private boolean emeraldsAdd(long a) {
-        long sum = a + this.emeraldFragments;
-        boolean success = sum > Long.MAX_VALUE;
-        if(success)
-        {
-        	this.emeraldFragments += a;
-        }
-        return success;		
     }
     
     public boolean isDirty() { 

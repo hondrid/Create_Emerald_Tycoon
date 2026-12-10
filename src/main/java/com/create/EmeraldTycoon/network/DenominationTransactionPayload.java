@@ -3,24 +3,20 @@ package com.create.EmeraldTycoon.network;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.EmeraldBankTarget;
 import com.create.EmeraldTycoon.economy.EmeraldDenomination;
-import com.create.EmeraldTycoon.economy.VillageEconomy;
-import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
-import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
+import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-import java.util.UUID;
-
-import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 
 public record DenominationTransactionPayload(
         BlockPos targetPos,
@@ -43,11 +39,8 @@ public record DenominationTransactionPayload(
     }
 
     private static DenominationTransactionPayload read(FriendlyByteBuf buf) {
-        BlockPos pos = buf.readBlockPos();
-        int ordinal = buf.readVarInt();
-        int count = buf.readVarInt();
-        boolean deposit = buf.readBoolean();
-        return new DenominationTransactionPayload(pos, ordinal, count, deposit);
+        return new DenominationTransactionPayload(
+                buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean());
     }
 
     @Override
@@ -57,114 +50,84 @@ public record DenominationTransactionPayload(
 
     public static void handleServer(DenominationTransactionPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) {
-                return;
-            }
-            if (!(player.containerMenu instanceof DenominationsMenu menu)) {
-                return;
-            }
-            if (!menu.getBlockPos().equals(payload.targetPos)) {
-                return;
-            }
-            if (player.blockPosition().distSqr(payload.targetPos) > 64.0) {
+            if (!(context.player() instanceof ServerPlayer player)
+                    || !(player.containerMenu instanceof DenominationsMenu menu)
+                    || !menu.getBlockPos().equals(payload.targetPos)
+                    || player.blockPosition().distSqr(payload.targetPos) > 64.0) {
                 return;
             }
 
             EmeraldDenomination denom = EmeraldDenomination.byOrdinal(payload.denominationOrdinal);
-            if (denom == null || payload.unitCount <= 0 || denom.getFragmentsPerUnit() <= 0L) {
+            if (denom == null || payload.unitCount <= 0) {
                 return;
             }
 
-            if (!(player.level() instanceof ServerLevel serverLevel)) {
-                return;
-            }
-
-            @Nullable EmeraldBankTarget target = EmeraldBankTarget.resolve(serverLevel, payload.targetPos);
+            EmeraldBankTarget target = EmeraldBankTarget.resolve(player.serverLevel(), payload.targetPos);
             if (target == null) {
                 return;
             }
 
-            int units = Math.min(payload.unitCount, 512);
-            Inventory inv = player.getInventory();
-            boolean changed = false;
+            long perUnit = denom.getFragmentsPerUnit();
+            long requested = Math.min(payload.unitCount, 512);
 
             if (payload.deposit) {
-                int availableUnits = countMatchingUnits(inv, denom);
-                int toTake = Math.min(units, availableUnits);
-                if (toTake > 0) {
-                    removeMatchingUnits(inv, denom, toTake);
-                    target.addFragments(denom.getFragmentsPerUnit() * (long) toTake);
-                    changed = true;
+                // Any mix of currency counts toward the deposit, not just this denomination
+                long affordable = GeneralMarketMenu.countPlayerEmeraldFragments(player) / perUnit;
+                long value = Math.min(requested, affordable) * perUnit;
+                if (value > 0L) {
+                    takeWithChange(player, denom, value);
+                    target.addFragments(value);
                 }
             } else {
-                long currentFragments = target.getFragments();
-                long maxAffordableUnits = currentFragments / denom.getFragmentsPerUnit();
-                int toWithdraw = (int) Math.min((long) units, maxAffordableUnits);
-                if (toWithdraw > 0) {
-                    long cost = denom.getFragmentsPerUnit() * (long) toWithdraw;
-                    if (target.tryRemoveFragments(cost)) {
-                        giveUnitsToPlayer(player, denom, toWithdraw, target);
-                        changed = true;
-                    }
+                long units = Math.min(requested, target.getFragments() / perUnit);
+                if (units > 0L && target.tryRemoveFragments(units * perUnit)) {
+                    giveUnits(player, denom, units);
                 }
             }
-            
-            player.inventoryMenu.broadcastChanges();
+
+            player.inventoryMenu.sendAllDataToRemote();
             menu.syncBalanceToPlayer(player, target.getFragments(), target.isLinkedToVillage());
         });
     }
 
-    private static void syncTargetToStorage(ServerLevel level) {
-    	VillageEconomySaveData.get(level).markEconomyDirty();
-    }
+    /**
+     * Takes exactly {@code value} fragments from the player and returns any change.
+     * The chosen denomination is used first. The caller must check the player has enough.
+     */
+    private static void takeWithChange(ServerPlayer player, EmeraldDenomination preferred, long value) {
+        Inventory inv = player.getInventory();
 
-    private static int countMatchingUnits(Inventory inv, EmeraldDenomination denom) {
-        int total = 0;
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            ItemStack stack = inv.getItem(i);
-            if (denom.matchesStack(stack)) {
-                total += stack.getCount();
-            }
-        }
-        return total;
-    }
+        // The enum is declared smallest to largest
+        List<EmeraldDenomination> order = new ArrayList<>(List.of(EmeraldDenomination.values()));
+        order.remove(preferred);
+        order.add(0, preferred);
 
-    private static void removeMatchingUnits(Inventory inv, EmeraldDenomination denom, int unitsToRemove) {
-        int remaining = unitsToRemove;
-        for (int i = 0; i < inv.getContainerSize() && remaining > 0; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (denom.matchesStack(stack)) {
-                int taken = Math.min(stack.getCount(), remaining);
+        long collected = 0L;
+        for (EmeraldDenomination d : order) {
+            for (int i = 0; i < inv.getContainerSize() && collected < value; i++) {
+                ItemStack stack = inv.getItem(i);
+                if (!d.matchesStack(stack)) {
+                    continue;
+                }
+                long unit = d.getFragmentsPerUnit();
+                long needed = (value - collected + unit - 1L) / unit; // round up
+                int taken = (int) Math.min(stack.getCount(), needed);
                 stack.shrink(taken);
-                remaining -= taken;
+                collected += taken * unit;
             }
         }
+
+        EmeraldDenomination.breakdownFragments(collected - value)
+                .forEach((d, count) -> giveUnits(player, d, count));
     }
 
-    private static void giveUnitsToPlayer(
-            ServerPlayer player,
-            EmeraldDenomination denom,
-            int units,
-            EmeraldBankTarget target
-    ) {
-        int remaining = units;
-        int maxStack = Math.max(1, denom.resolveItem().getDefaultMaxStackSize());
-        int delivered = 0;
-
-        while (remaining > 0) {
-            int chunk = Math.min(maxStack, remaining);
-            ItemStack stack = denom.createStack(chunk);
-            boolean inserted = player.getInventory().add(stack);
-            if (!inserted && !stack.isEmpty()) {
+    private static void giveUnits(ServerPlayer player, EmeraldDenomination denom, long count) {
+        while (count > 0L) {
+            ItemStack stack = denom.createStack((int) Math.min(count, 64L));
+            count -= stack.getCount(); // read before add(), which empties the stack
+            if (!player.getInventory().add(stack)) {
                 player.drop(stack, false);
             }
-            delivered += chunk;
-            remaining -= chunk;
-        }
-
-        if (delivered < units) {
-            long undeliveredFragments = (long) (units - delivered) * denom.getFragmentsPerUnit();
-            target.addFragments(undeliveredFragments);
         }
     }
 }
