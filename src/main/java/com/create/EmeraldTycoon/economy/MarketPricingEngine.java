@@ -21,55 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class MarketPricingEngine {
     private MarketPricingEngine() {}
-    
-    public static long calculateInputPriceFragments(VillageEconomy economy, ItemStack stack,
-            MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
-        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
-        int stock = economy.getItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        double unitValue = computeRawUnitValue(economy, entry, stock, biomeMults, census);
-        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
-    }
-
-    public static long calculateExportPriceFragments(VillageEconomy economy, ItemStack stack,
-            MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
-        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
-        int stock = economy.getItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        double unitValue = computeRawUnitValue(economy, entry, stock, biomeMults, census);
-        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
-    }
-
-
-    private static double computeRawUnitValue(VillageEconomy economy, PriceCatalog.PriceEntry entry,
-            int currentStock, MarketCategory.BiomeMultipliers biomeMults, Map<VillagerProfession, Integer> census) {
-        MarketCategory category = entry.category();
-        long baseFragments = entry.base();
-        int villagers = Math.max(1, economy.getVillagerCount());
-
-        int targetStock = switch (category) {
-            case FOOD -> villagers * 32;
-            case RESOURCES -> villagers * 48;
-            case GOODS -> villagers * 24;
-        };
-
-        float emptyDemandMult = EmeraldTycoonConfig.EMPTY_STOCK_DEMAND_MULTIPLIER.get().floatValue();
-        float oversupplyFloorMult = EmeraldTycoonConfig.OVERSUPPLY_FLOOR_MULTIPLIER.get().floatValue();
-
-        float stockRatio = (float) currentStock / (float) Math.max(1, targetStock);
-        float scarcityMult;
-        if (stockRatio <= 1.0f) {
-            scarcityMult = Mth.lerp(stockRatio, emptyDemandMult, 1.0f);
-        } else {
-            float excess = Math.min(stockRatio - 1.0f, 3.0f) / 3.0f;
-            scarcityMult = Mth.lerp(excess, 1.0f, oversupplyFloorMult);
-        }
-
-        float professionMult = computeProfessionDemandModifier(category, census, villagers);
-        float biomeMult = biomeMults.forCategory(category);
-        float comfortMult = economy.getComfortMultiplier();
-        float moodMult = economy.getMoodState().priceMultiplier();
-
-        return entry.clamp(baseFragments * scarcityMult * professionMult * biomeMult * comfortMult * moodMult);
-    }
 
     private static float computeProfessionDemandModifier(
             MarketCategory category,
@@ -182,9 +133,76 @@ public final class MarketPricingEngine {
         return VillageEconomy.MoodState.NORMAL;
     }
 
+    public static long calculateInputPriceFragments(
+            VillageEconomy economy,
+            ItemStack stack,
+            MarketCategory.BiomeMultipliers biomeMults,
+            Map<VillagerProfession, Integer> census
+    ) {
+        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        int stock = economy.getItemStock(id);
+        double unitValue = computeRawUnitValue(economy, entry, id, stock, biomeMults, census);
+        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+    }
+
+    public static long calculateExportPriceFragments(
+            VillageEconomy economy,
+            ItemStack stack,
+            MarketCategory.BiomeMultipliers biomeMults,
+            Map<VillagerProfession, Integer> census
+    ) {
+        PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        int stock = economy.getItemStock(id);
+        double unitValue = computeRawUnitValue(economy, entry, id, stock, biomeMults, census);
+        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
+    }
+
+    private static double computeRawUnitValue(
+            VillageEconomy economy,
+            PriceCatalog.PriceEntry entry,
+            ResourceLocation itemId,
+            int currentStock,
+            MarketCategory.BiomeMultipliers biomeMults,
+            Map<VillagerProfession, Integer> census
+    ) {
+        MarketCategory category = entry.category();
+        long baseFragments = entry.base();
+        int villagers = Math.max(1, economy.getVillagerCount());
+
+        int need = economy.getNeedTarget(itemId);
+        boolean wanted = need > 0;
+        int targetStock = wanted ? need : Math.max(4, villagers * 2);
+
+        float emptyDemandMult = EmeraldTycoonConfig.EMPTY_STOCK_DEMAND_MULTIPLIER.get().floatValue();
+        float oversupplyFloorMult = EmeraldTycoonConfig.OVERSUPPLY_FLOOR_MULTIPLIER.get().floatValue();
+
+        float stockRatio = (float) currentStock / (float) Math.max(1, targetStock);
+        float scarcityMult;
+        if (stockRatio <= 1.0f) {
+            // Only wanted items earn a shortage premium when below target
+            scarcityMult = Mth.lerp(stockRatio, wanted ? emptyDemandMult : 1.0f, 1.0f);
+        } else {
+            float excess = Math.min(stockRatio - 1.0f, 3.0f) / 3.0f;
+            scarcityMult = Mth.lerp(excess, 1.0f, oversupplyFloorMult);
+        }
+
+        float professionMult = computeProfessionDemandModifier(category, census, villagers);
+        float biomeMult = biomeMults.forCategory(category);
+        float comfortMult = economy.getComfortMultiplier();
+        float moodMult = economy.getMoodState().priceMultiplier();
+
+        double raw = baseFragments * scarcityMult * professionMult * biomeMult * comfortMult * moodMult;
+        if (!wanted) {
+            raw *= EmeraldTycoonConfig.UNWANTED_ITEM_MULTIPLIER.get();
+        }
+        return entry.clamp(raw);
+    }
+    
 	public static float getDailyCategoryDemandMultiplier(VillageEconomy economy, MarketCategory food) 
 	{
 		// TODO Auto-generated method stub
-		return 0;
+		return 1;
 	}
 }

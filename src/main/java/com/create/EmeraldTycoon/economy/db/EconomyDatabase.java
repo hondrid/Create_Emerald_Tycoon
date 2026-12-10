@@ -130,19 +130,29 @@ public final class EconomyDatabase implements AutoCloseable {
     public EconomyDatabase(Path economyFolder) throws SQLException, IOException {
         this.directory = economyFolder;
         Files.createDirectories(this.directory);
-        this.dbPath = this.directory.resolve("emeraldtycoon.db");
+        this.dbPath = this.directory.resolve("emeraldtycoon.db").toAbsolutePath().normalize();
 
+        String url = "jdbc:sqlite:" + this.dbPath;
+        LOGGER.info("Opening economy database: {}", url);
+
+        Connection opened;
         try {
-            Class.forName("org.sqlite.JDBC");
-        } catch (ClassNotFoundException e) {
-            throw new SQLException("SQLite JDBC driver not found on classpath", e);
+            // Talk to the driver directly; DriverManager's lookup can miss a driver
+            // that lives in a different classloader than the calling code
+            opened = new org.sqlite.JDBC().connect(url, new java.util.Properties());
+        } catch (Throwable t) {   // Throwable on purpose: catches LinkageError / UnsatisfiedLinkError too
+            LOGGER.error("SQLite driver failed ({}: {})", t.getClass().getName(), t.getMessage(), t);
+            throw new SQLException("Could not open " + url, t);
         }
+        if (opened == null) {
+            throw new SQLException("SQLite driver rejected URL " + url);
+        }
+        this.conn = opened;
 
-        String jdbcUrl = "jdbc:sqlite:" + this.dbPath.toAbsolutePath();
-        this.conn = DriverManager.getConnection(jdbcUrl);
         initSchema();
+        LOGGER.info("Economy database ready ({} bytes on disk)", Files.exists(dbPath) ? Files.size(dbPath) : -1);
     }
-
+    
     private void initSchema() throws SQLException {
         try (Statement st = conn.createStatement()) {
         	int version = 0;

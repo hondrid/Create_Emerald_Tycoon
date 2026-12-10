@@ -45,5 +45,23 @@ public final class ModNetworking {
                 GeneralMarketActionPayload.STREAM_CODEC,
                 GeneralMarketActionPayload::handleServer
         );
+        
+        registrar.playToClient(
+                VillagerListPayload.TYPE,
+                VillagerListPayload.STREAM_CODEC,
+                VillagerListPayload::handleClient
+        );
+
+        registrar.playToServer(
+                FulfillTradePayload.TYPE,
+                FulfillTradePayload.STREAM_CODEC,
+                FulfillTradePayload::handleServer
+        );
+        
+        registrar.playToServer(
+                MarketScrollPayload.TYPE,
+                MarketScrollPayload.STREAM_CODEC,
+                MarketScrollPayload::handleMarketScroll
+            );
     }
 }

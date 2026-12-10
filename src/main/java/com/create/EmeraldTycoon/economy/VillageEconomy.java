@@ -66,6 +66,9 @@ public class VillageEconomy {
     private int lastUpdatedDay;
     private int villagerCount;
     private int bedCount;
+    
+    private Map<ResourceLocation, Integer> needTargets = Map.of();
+    private long needsTick = -1L;
 
     public VillageEconomy(UUID villageId, int currentDay) {
         this.villageId = villageId;
@@ -260,6 +263,26 @@ public class VillageEconomy {
     	{
     		stateDirty = true;
     	}
+    }
+    
+    public int getNeedTarget(ResourceLocation itemId) {
+        if (itemId == null) {
+            return 0;
+        }
+        return needTargets.getOrDefault(itemId, 0);
+    }
+
+    public Map<ResourceLocation, Integer> getNeedTargets() {
+        return needTargets;
+    }
+
+    public long getNeedsTick() {
+        return needsTick;
+    }
+
+    public void setNeeds(Map<ResourceLocation, Integer> targets, long tick) {
+        this.needTargets = targets != null ? Map.copyOf(targets) : Map.of();
+        this.needsTick = tick;
     }
     
     public Map<ResourceLocation, Integer> snapshotDirtyItems() {

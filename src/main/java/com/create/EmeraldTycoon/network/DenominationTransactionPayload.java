@@ -71,7 +71,7 @@ public record DenominationTransactionPayload(
             }
 
             EmeraldDenomination denom = EmeraldDenomination.byOrdinal(payload.denominationOrdinal);
-            if (denom == null || payload.unitCount <= 0 || denom.fragmentsPerUnit() <= 0L) {
+            if (denom == null || payload.unitCount <= 0 || denom.getFragmentsPerUnit() <= 0L) {
                 return;
             }
 
@@ -93,15 +93,15 @@ public record DenominationTransactionPayload(
                 int toTake = Math.min(units, availableUnits);
                 if (toTake > 0) {
                     removeMatchingUnits(inv, denom, toTake);
-                    target.addFragments(denom.fragmentsPerUnit() * (long) toTake);
+                    target.addFragments(denom.getFragmentsPerUnit() * (long) toTake);
                     changed = true;
                 }
             } else {
                 long currentFragments = target.getFragments();
-                long maxAffordableUnits = currentFragments / denom.fragmentsPerUnit();
+                long maxAffordableUnits = currentFragments / denom.getFragmentsPerUnit();
                 int toWithdraw = (int) Math.min((long) units, maxAffordableUnits);
                 if (toWithdraw > 0) {
-                    long cost = denom.fragmentsPerUnit() * (long) toWithdraw;
+                    long cost = denom.getFragmentsPerUnit() * (long) toWithdraw;
                     if (target.tryRemoveFragments(cost)) {
                         giveUnitsToPlayer(player, denom, toWithdraw, target);
                         changed = true;
@@ -163,7 +163,7 @@ public record DenominationTransactionPayload(
         }
 
         if (delivered < units) {
-            long undeliveredFragments = (long) (units - delivered) * denom.fragmentsPerUnit();
+            long undeliveredFragments = (long) (units - delivered) * denom.getFragmentsPerUnit();
             target.addFragments(undeliveredFragments);
         }
     }

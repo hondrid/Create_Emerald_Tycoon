@@ -17,7 +17,7 @@ import java.util.List;
 
 /**
  * Server -> client snapshot of everything the market screen needs to draw.
- * All prices are computed on the server; the client never touches the database.
+ * All prices and viewport slices are computed on the server.
  */
 public record GeneralMarketSyncPayload(
         BlockPos marketPos,
@@ -35,6 +35,9 @@ public record GeneralMarketSyncPayload(
         float biomeFoodMult,
         float biomeResourceMult,
         float biomeGoodsMult,
+        long sellScrollState,
+        long buyScrollState,
+        List<SlotItem> slotItems,
         List<SlotPrice> slotPrices,
         List<ItemQuote> sellQuotes,
         String statusMessage
@@ -43,7 +46,10 @@ public record GeneralMarketSyncPayload(
     /** Hard cap for each list, applied on both write and read so the two sides always agree. */
     public static final int MAX_LIST_SIZE = 64;
 
-    /** Buy/sell price for one market display slot (0 .. MARKET_SLOT_COUNT - 1). */
+    /** Visible item stack in a market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
+    public record SlotItem(int slot, ResourceLocation itemId, int count) {}
+
+    /** Buy/sell price for one market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
     public record SlotPrice(int slot, long buyPrice, long sellPrice) {}
 
     /** What the village would pay per unit for an item currently in the player's inventory. */
@@ -54,6 +60,18 @@ public record GeneralMarketSyncPayload(
 
     public static final StreamCodec<FriendlyByteBuf, GeneralMarketSyncPayload> STREAM_CODEC =
             StreamCodec.of(GeneralMarketSyncPayload::write, GeneralMarketSyncPayload::read);
+
+    public static long packScroll(int rowOffset, int totalRows) {
+        return ((long) Math.max(0, rowOffset) << 32) | (Math.max(0, totalRows) & 0xFFFFFFFFL);
+    }
+
+    public static int unpackOffset(long packed) {
+        return (int) (packed >>> 32);
+    }
+
+    public static int unpackTotalRows(long packed) {
+        return (int) packed;
+    }
 
     private static void write(FriendlyByteBuf buf, GeneralMarketSyncPayload p) {
         buf.writeBlockPos(p.marketPos);
@@ -71,6 +89,16 @@ public record GeneralMarketSyncPayload(
         buf.writeFloat(p.biomeFoodMult);
         buf.writeFloat(p.biomeResourceMult);
         buf.writeFloat(p.biomeGoodsMult);
+        buf.writeLong(p.sellScrollState);
+        buf.writeLong(p.buyScrollState);
+
+        List<SlotItem> items = capped(p.slotItems);
+        buf.writeVarInt(items.size());
+        for (SlotItem item : items) {
+            buf.writeVarInt(item.slot());
+            buf.writeResourceLocation(item.itemId());
+            buf.writeVarInt(item.count());
+        }
 
         List<SlotPrice> slots = capped(p.slotPrices);
         buf.writeVarInt(slots.size());
@@ -106,6 +134,14 @@ public record GeneralMarketSyncPayload(
         float bioFood = buf.readFloat();
         float bioRes = buf.readFloat();
         float bioGoods = buf.readFloat();
+        long sellScroll = buf.readLong();
+        long buyScroll = buf.readLong();
+
+        int itemCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
+        List<SlotItem> items = new ArrayList<>(itemCount);
+        for (int i = 0; i < itemCount; i++) {
+            items.add(new SlotItem(buf.readVarInt(), buf.readResourceLocation(), buf.readVarInt()));
+        }
 
         int slotCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
         List<SlotPrice> slots = new ArrayList<>(slotCount);
@@ -124,7 +160,7 @@ public record GeneralMarketSyncPayload(
         return new GeneralMarketSyncPayload(
                 pos, tab, name, fragments, comfort, mood, blocked, villagers, beds,
                 foodDem, resDem, goodsDem, bioFood, bioRes, bioGoods,
-                slots, quotes, status
+                sellScroll, buyScroll, items, slots, quotes, status
         );
     }
 
@@ -151,7 +187,7 @@ public record GeneralMarketSyncPayload(
     }
 
     /**
-     * Server-side factory. A null economy produces an "unlinked market" snapshot with empty price lists.
+     * Server-side factory. A null economy produces an "unlinked market" snapshot with empty lists.
      */
     public static GeneralMarketSyncPayload create(
             BlockPos pos,
@@ -162,6 +198,9 @@ public record GeneralMarketSyncPayload(
             float foodDemand,
             float resourceDemand,
             float goodsDemand,
+            long sellScrollState,
+            long buyScrollState,
+            List<SlotItem> slotItems,
             List<SlotPrice> slotPrices,
             List<ItemQuote> sellQuotes,
             String status
@@ -175,7 +214,7 @@ public record GeneralMarketSyncPayload(
             return new GeneralMarketSyncPayload(
                     pos, activeTab, villageName, 0L, 1.0f, "NORMAL", false, 0, 0,
                     1.0f, 1.0f, 1.0f, bioFood, bioRes, bioGoods,
-                    List.of(), List.of(), safeStatus
+                    0L, 0L, List.of(), List.of(), List.of(), safeStatus
             );
         }
 
@@ -195,6 +234,9 @@ public record GeneralMarketSyncPayload(
                 bioFood,
                 bioRes,
                 bioGoods,
+                sellScrollState,
+                buyScrollState,
+                slotItems,
                 slotPrices,
                 sellQuotes,
                 safeStatus

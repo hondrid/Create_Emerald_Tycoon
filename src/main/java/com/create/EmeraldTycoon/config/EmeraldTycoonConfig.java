@@ -46,6 +46,13 @@ public final class EmeraldTycoonConfig
             .comment("Multiplier applied when inputting/selling items into the village market.")
             .defineInRange("inputSpread", 0.85, 0.1, 3.0);
 
+    public static final ModConfigSpec.DoubleValue UNWANTED_ITEM_MULTIPLIER = BUILDER
+            .comment("Price multiplier for items no villager trade or recipe currently needs. Selling is still allowed; it just pays less.")
+            .defineInRange("unwantedItemMultiplier", 0.6, 0.05, 1.0);
+    
+    
+    
+    //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     private EmeraldTycoonConfig() {}

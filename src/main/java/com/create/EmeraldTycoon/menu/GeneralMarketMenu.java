@@ -2,14 +2,19 @@ package com.create.EmeraldTycoon.menu;
 
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
+import com.create.EmeraldTycoon.economy.EmeraldDenomination;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
+import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
-import com.create.EmeraldTycoon.economy.db.EconomyDatabase;
-import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
+import com.create.EmeraldTycoon.economy.VillageNeeds;
+import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload;
+import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload.SlotPrice;
+import com.create.EmeraldTycoon.network.VillagerListPayload;
 import com.create.EmeraldTycoon.registry.ModBlocks;
+import com.create.EmeraldTycoon.registry.ModItems;
 import com.create.EmeraldTycoon.registry.ModMenuTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -17,6 +22,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.npc.VillagerProfession;
@@ -32,8 +38,9 @@ import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
-import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,30 +48,55 @@ import java.util.Map;
 
 public class GeneralMarketMenu extends AbstractContainerMenu {
 
-    public static final int TAB_GENERAL_TRADE = 0;
-    public static final int TAB_VILLAGE_STATS = 1;
-    public static final int TAB_PERSONAL_TRADE = 2;
+    // 4-Tab indices: Market, Trades, Stats, Denom
+    public static final int TAB_MARKET = 0;
+    public static final int TAB_TRADES = 1;
+    public static final int TAB_STATS = 2;
+    public static final int TAB_DENOM = 3;
 
-    public static final int MARKET_COLS = 9;
-    public static final int MARKET_ROWS = 2;
-    public static final int MARKET_SLOT_COUNT = MARKET_COLS * MARKET_ROWS;
+    public static final int GRID_COLS = 9;
+    public static final int GRID_ROWS = 2;
+    public static final int GRID_SLOT_COUNT = GRID_COLS * GRID_ROWS; // 18 per operation inventory
+    public static final int TOTAL_MARKET_SLOTS = GRID_SLOT_COUNT * 2; // 0..17 Selling, 18..35 Buying
 
-    // Layout coordinates shared with GeneralMarketScreen so slots and grid lines match 1:1
-    public static final int MARKET_GRID_X = 12;
-    public static final int MARKET_GRID_Y = 48;
+    // Shared layout coordinates with GeneralMarketScreen
+    public static final int SELLING_GRID_X = 12;
+    public static final int SELLING_GRID_Y = 48;
+    public static final int BUYING_GRID_X = 12;
+    public static final int BUYING_GRID_Y = 98;
     public static final int PLAYER_INV_X = 12;
-    public static final int PLAYER_INV_Y = 106;
-    public static final int PLAYER_HOTBAR_Y = 164;
-    private static final int MAX_QUOTES = 48;
+    public static final int PLAYER_INV_Y = 148;
+    public static final int PLAYER_HOTBAR_Y = 206;
+
+    private static final int MAX_QUOTES = 64;
+
+    private record MarketEntry(ResourceLocation itemId, int stock, long unitPrice) {}
 
     private final BlockPos marketPos;
-    private final Container marketInventory;
-    private final Map<Integer, Long> slotBuyPrices = new LinkedHashMap<>();
-    private final Map<Integer, Long> slotSellPrices = new LinkedHashMap<>();
-    private boolean marketSlotsActive = true;
+    private final Container sellingContainer;
+    private final Container buyingContainer;
 
-    // Cached client/server village stats for the Stats tab and UI
-    private int activeTab = TAB_GENERAL_TRADE;
+    private final List<MarketEntry> sellingCatalog = new ArrayList<>();
+    private final List<MarketEntry> buyingCatalog = new ArrayList<>();
+    private List<VillagerRoster.VillagerInfo> roster = List.of();
+
+    // Maps visible viewport index (0..17) -> unit price in fragments & exact DB stock count
+    private final Map<Integer, Long> sellingUnitPrices = new LinkedHashMap<>();
+    private final Map<Integer, Integer> sellingDbStocks = new LinkedHashMap<>();
+    private final Map<Integer, Long> buyingUnitPrices = new LinkedHashMap<>();
+    private final Map<Integer, Integer> buyingDbStocks = new LinkedHashMap<>();
+    private final Map<ResourceLocation, Long> sellQuotes = new HashMap<>();
+
+    private int activeTab = TAB_MARKET;
+    private boolean marketSlotsActive = true;
+    private boolean playerSlotsActive = true;
+
+    private int sellRowOffset = 0;
+    private int buyRowOffset = 0;
+    private int sellTotalRows = 0;
+    private int buyTotalRows = 0;
+
+    // Cached village state for UI & sync
     private long villageFragments = 0L;
     private float comfortMultiplier = 1.0f;
     private String moodName = "NORMAL";
@@ -79,34 +111,72 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     private float biomeGoodsMult = 1.0f;
     private String statusMessage = "";
     private String villageName = "";
-    private final Map<ResourceLocation, Long> sellQuotes = new HashMap<>();
+
+    static ArrayList<Item> Denoms = new ArrayList<Item>();
     
     public GeneralMarketMenu(int containerId, Inventory playerInventory, BlockPos marketPos) {
-        this(containerId, playerInventory, marketPos, new SimpleContainer(MARKET_SLOT_COUNT));
+        this(
+                containerId,
+                playerInventory,
+                marketPos,
+                new SimpleContainer(GRID_SLOT_COUNT),
+                new SimpleContainer(GRID_SLOT_COUNT)
+        );
     }
 
     public GeneralMarketMenu(int containerId, Inventory playerInventory, FriendlyByteBuf extraData) {
-        this(containerId, playerInventory, extraData.readBlockPos(), new SimpleContainer(MARKET_SLOT_COUNT));
+        this(
+                containerId,
+                playerInventory,
+                extraData.readBlockPos(),
+                new SimpleContainer(GRID_SLOT_COUNT),
+                new SimpleContainer(GRID_SLOT_COUNT)
+        );
     }
 
-    private GeneralMarketMenu(int containerId, Inventory playerInventory, BlockPos marketPos, Container marketInventory) {
+    private GeneralMarketMenu(
+            int containerId,
+            Inventory playerInventory,
+            BlockPos marketPos,
+            Container sellingContainer,
+            Container buyingContainer
+    ) {
         super(ModMenuTypes.GENERAL_MARKET_MENU.get(), containerId);
         this.marketPos = marketPos;
-        this.marketInventory = marketInventory;
-        checkContainerSize(marketInventory, MARKET_SLOT_COUNT);
-        marketInventory.startOpen(playerInventory.player);
+        this.sellingContainer = sellingContainer;
+        this.buyingContainer = buyingContainer;
 
-        // 0 .. MARKET_SLOT_COUNT - 1 : Village Market Goods slots
-        for (int row = 0; row < MARKET_ROWS; row++) {
-            for (int col = 0; col < MARKET_COLS; col++) {
-                int index = col + row * MARKET_COLS;
-                int x = MARKET_GRID_X + col * 18;
-                int y = MARKET_GRID_Y + row * 18;
-                this.addSlot(new MarketDisplaySlot(this, marketInventory, index, x, y));
+        checkContainerSize(sellingContainer, GRID_SLOT_COUNT);
+        checkContainerSize(buyingContainer, GRID_SLOT_COUNT);
+        sellingContainer.startOpen(playerInventory.player);
+        buyingContainer.startOpen(playerInventory.player);
+        
+        for(EmeraldDenomination Denom : EmeraldDenomination.values())
+        {
+        	Denoms.add(Denom.resolveItem());
+        }
+
+        // 0 .. 17 : Village Selling viewport (player buys/withdraws from village stock)
+        for (int row = 0; row < GRID_ROWS; row++) {
+            for (int col = 0; col < GRID_COLS; col++) {
+                int index = col + row * GRID_COLS;
+                int x = SELLING_GRID_X + col * 18;
+                int y = SELLING_GRID_Y + row * 18;
+                this.addSlot(new MarketDisplaySlot(this, sellingContainer, index, x, y));
             }
         }
 
-        // MARKET_SLOT_COUNT .. MARKET_SLOT_COUNT + 26 : Player main inventory (3x9)
+        // 18 .. 35 : Village Buying viewport (village demands/buys items from player)
+        for (int row = 0; row < GRID_ROWS; row++) {
+            for (int col = 0; col < GRID_COLS; col++) {
+                int index = col + row * GRID_COLS;
+                int x = BUYING_GRID_X + col * 18;
+                int y = BUYING_GRID_Y + row * 18;
+                this.addSlot(new MarketDisplaySlot(this, buyingContainer, index, x, y));
+            }
+        }
+
+        // 36 .. 62 : Player main inventory (3x9)
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 int invIndex = col + row * 9 + 9;
@@ -116,7 +186,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             }
         }
 
-        // MARKET_SLOT_COUNT + 27 .. MARKET_SLOT_COUNT + 35 : Player hotbar (1x9)
+        // 63 .. 71 : Player hotbar (1x9)
         for (int col = 0; col < 9; col++) {
             int x = PLAYER_INV_X + col * 18;
             int y = PLAYER_HOTBAR_Y;
@@ -132,10 +202,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         return activeTab;
     }
 
-    public void setActiveTab(int activeTab) {
-        this.activeTab = Math.max(TAB_GENERAL_TRADE, Math.min(TAB_PERSONAL_TRADE, activeTab));
-    }
-
     public void setMarketSlotsActive(boolean active) {
         this.marketSlotsActive = active;
     }
@@ -144,12 +210,40 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         return this.marketSlotsActive;
     }
 
-    public long getBuyPriceForSlot(int slotIndex) {
-        return slotBuyPrices.getOrDefault(slotIndex, 0L);
+    public int getSellRowOffset() {
+        return sellRowOffset;
     }
 
-    public long getSellPriceForSlot(int slotIndex) {
-        return slotSellPrices.getOrDefault(slotIndex, 0L);
+    public int getBuyRowOffset() {
+        return buyRowOffset;
+    }
+
+    public int getSellTotalRows() {
+        return sellTotalRows;
+    }
+
+    public int getBuyTotalRows() {
+        return buyTotalRows;
+    }
+
+    public long getSellingUnitPrice(int viewportSlot) {
+        return sellingUnitPrices.getOrDefault(viewportSlot, 0L);
+    }
+
+    public int getSellingDbStock(int viewportSlot) {
+        return sellingDbStocks.getOrDefault(viewportSlot, 0);
+    }
+
+    public long getBuyingUnitPrice(int buyingViewportSlot) {
+        return buyingUnitPrices.getOrDefault(buyingViewportSlot, 0L);
+    }
+
+    public int getBuyingDbStock(int buyingViewportSlot) {
+        return buyingDbStocks.getOrDefault(buyingViewportSlot, 0);
+    }
+
+    public long getSellQuote(ResourceLocation itemId) {
+        return sellQuotes.getOrDefault(itemId, 0L);
     }
 
     public String getVillageName() {
@@ -208,84 +302,146 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         return statusMessage;
     }
 
-    public void applySyncedState(
-            String villageName,
-            String moodName,
-            int villagerCount,
-            int bedCount,
-            long villageFragments,
-            String statusMessage,
-            Map<Integer, Long> buyPrices,
-            Map<Integer, Long> sellPrices
-    ) {
-        this.villageName = villageName;
-        this.moodName = moodName;
-        this.villagerCount = villagerCount;
-        this.bedCount = bedCount;
-        this.villageFragments = villageFragments;
-        this.statusMessage = statusMessage;
-        this.slotBuyPrices.clear();
-        this.slotSellPrices.clear();
-        this.slotBuyPrices.putAll(buyPrices);
-        this.slotSellPrices.putAll(sellPrices);
+    public void setScrollRowOffset(boolean buyingGrid, int requestedRowOffset) {
+        if (buyingGrid) {
+            int maxOffset = Math.max(0, this.buyTotalRows - GRID_ROWS);
+            this.buyRowOffset = Mth.clamp(requestedRowOffset, 0, maxOffset);
+            applyViewportSlice(buyingContainer, buyingCatalog, this.buyRowOffset, buyingUnitPrices, buyingDbStocks);
+        } else {
+            int maxOffset = Math.max(0, this.sellTotalRows - GRID_ROWS);
+            this.sellRowOffset = Mth.clamp(requestedRowOffset, 0, maxOffset);
+            applyViewportSlice(sellingContainer, sellingCatalog, this.sellRowOffset, sellingUnitPrices, sellingDbStocks);
+        }
     }
 
     public void populateVillageGoods(ServerLevel level, @Nullable VillageEconomy economy) {
-        this.marketInventory.clearContent();
-        this.slotBuyPrices.clear();
-        this.slotSellPrices.clear();
+        sellingCatalog.clear();
+        buyingCatalog.clear();
+        sellingContainer.clearContent();
+        buyingContainer.clearContent();
+        sellingUnitPrices.clear();
+        sellingDbStocks.clear();
+        buyingUnitPrices.clear();
+        buyingDbStocks.clear();
 
         if (economy == null) {
-            // keep the existing "Unlinked Market" block exactly as it is
+            this.sellTotalRows = 0;
+            this.buyTotalRows = 0;
+            this.sellRowOffset = 0;
+            this.buyRowOffset = 0;
             return;
         }
 
         MarketCategory.BiomeMultipliers biome = BiomePriceManager.resolve(level.getBiome(marketPos));
         Map<VillagerProfession, Integer> census = VillageMarketUpdater.scanVillageCensus(level, marketPos);
+        int villagers = Math.max(1, economy.getVillagerCount());
 
-        List<Map.Entry<ResourceLocation, Integer>> stock = new ArrayList<>(economy.getAllItemStock().entrySet());
-        stock.sort((a, b) -> {
-            int c = Integer.compare(b.getValue(), a.getValue());
-            return c != 0 ? c : a.getKey().compareTo(b.getKey());
+        // 1. Village Selling catalog: items currently stocked in the village economy (stock > 0)
+        var stocked = new ArrayList<>(economy.getAllItemStock().entrySet());
+        stocked.sort((a, b) -> {
+            int cmp = Integer.compare(b.getValue(), a.getValue());
+            return cmp != 0 ? cmp : a.getKey().compareTo(b.getKey());
         });
 
-        int slot = 0;
-        for (Map.Entry<ResourceLocation, Integer> e : stock) {
-            if (slot >= MARKET_SLOT_COUNT) break;
+        for (Map.Entry<ResourceLocation, Integer> e : stocked) {
+            Integer stockCount = e.getValue();
+            if (stockCount == null || stockCount <= 0) continue;
+
             Item item = BuiltInRegistries.ITEM.get(e.getKey());
-            if (item == Items.AIR) continue;
+            if (item == null || item == Items.AIR || isPureEmeraldCurrency(item)) continue;
+
             ItemStack sample = new ItemStack(item);
-            this.marketInventory.setItem(slot, new ItemStack(item, Math.min(item.getDefaultMaxStackSize(), e.getValue())));
-            this.slotBuyPrices.put(slot, MarketPricingEngine.calculateExportPriceFragments(economy, sample, biome, census));
-            this.slotSellPrices.put(slot, MarketPricingEngine.calculateInputPriceFragments(economy, sample, biome, census));
-            slot++;
+            long exportPrice = MarketPricingEngine.calculateExportPriceFragments(economy, sample, biome, census);
+            sellingCatalog.add(new MarketEntry(e.getKey(), stockCount, exportPrice));
         }
 
+        // 2. Village Buying catalog: items the village wants to purchase, ordered by lowest stock ratio (highest demand)
+        List<MarketEntry> demandCandidates = new ArrayList<>();
+        for (Map.Entry<ResourceLocation, Integer> e : economy.getAllItemStock().entrySet()) {
+            Item item = BuiltInRegistries.ITEM.get(e.getKey());
+            if (item == Items.AIR || isPureEmeraldCurrency(item)) continue;
+            ItemStack sample = new ItemStack(item);
+            long inputPrice = MarketPricingEngine.calculateInputPriceFragments(economy, sample, biome, census);
+            demandCandidates.add(new MarketEntry(e.getKey(), Math.max(0, e.getValue()), inputPrice));
+        }
+        demandCandidates.sort(Comparator
+                .comparingInt(MarketEntry::stock)
+                .thenComparing(Comparator.comparingLong(MarketEntry::unitPrice).reversed())
+                .thenComparing(entry -> entry.itemId().toString()));
+        buyingCatalog.addAll(demandCandidates);
+
+        this.sellTotalRows = (int) Math.ceil(sellingCatalog.size() / (double) GRID_COLS);
+        this.buyTotalRows = (int) Math.ceil(buyingCatalog.size() / (double) GRID_COLS);
+        this.sellRowOffset = Mth.clamp(this.sellRowOffset, 0, Math.max(0, this.sellTotalRows - GRID_ROWS));
+        this.buyRowOffset = Mth.clamp(this.buyRowOffset, 0, Math.max(0, this.buyTotalRows - GRID_ROWS));
+
+        applyViewportSlice(sellingContainer, sellingCatalog, this.sellRowOffset, sellingUnitPrices, sellingDbStocks);
+        applyViewportSlice(buyingContainer, buyingCatalog, this.buyRowOffset, buyingUnitPrices, buyingDbStocks);
 
         this.villageName = "Village #" + economy.getVillageId().toString().substring(0, 8);
         this.moodName = economy.getMoodState().name();
         this.exportsBlocked = economy.areExportsBlocked();
         this.comfortMultiplier = economy.getComfortMultiplier();
-        this.villagerCount = economy.getVillagerCount();
+        this.villagerCount = villagers;
         this.bedCount = economy.getBedCount();
         this.villageFragments = economy.getEmeraldFragments();
-        this.marketInventory.setChanged();
+
+        sellingContainer.setChanged();
+        buyingContainer.setChanged();
+    }
+
+    private void applyViewportSlice(
+            Container targetContainer,
+            List<MarketEntry> source,
+            int rowOffset,
+            Map<Integer, Long> priceMap,
+            Map<Integer, Integer> stockMap
+    ) {
+        targetContainer.clearContent();
+        priceMap.clear();
+        stockMap.clear();
+
+        int startIdx = rowOffset * GRID_COLS;
+        for (int i = 0; i < GRID_SLOT_COUNT; i++) {
+            int dataIdx = startIdx + i;
+            if (dataIdx >= source.size()) break;
+            MarketEntry entry = source.get(dataIdx);
+            Item item = BuiltInRegistries.ITEM.get(entry.itemId());
+            if (item == Items.AIR) continue;
+            int stackCount = entry.stock() > 0 ? Math.min(item.getDefaultMaxStackSize(), entry.stock()) : 1;
+            targetContainer.setItem(i, new ItemStack(item, stackCount));
+            priceMap.put(i, entry.unitPrice());
+            stockMap.put(i, entry.stock());
+        }
+        targetContainer.setChanged();
     }
 
     @Override
     public void clicked(int slotId, int dragType, ClickType clickType, Player player) {
-        if (slotId >= 0 && slotId < MARKET_SLOT_COUNT) {
+        if (slotId >= 0 && slotId < GRID_SLOT_COUNT) {
             if (player.level().isClientSide) {
                 return;
             }
             if (player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel) {
                 int qty = (clickType == ClickType.QUICK_MOVE) ? 8 : 1;
-                buyFromMarketSlot(serverLevel, serverPlayer, slotId, qty);
+                buyFromSellingSlot(serverLevel, serverPlayer, slotId, qty);
             }
             return;
         }
+        if(slotId >= GRID_SLOT_COUNT && slotId < TOTAL_MARKET_SLOTS)
+        {
+        	if(player.level().isClientSide)
+        	{
+        		return;
+        	}
+        	if(player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel)
+        	{
+        		int qty = (clickType == ClickType.QUICK_MOVE) ? 8 : 1;
+        		sellItemMatchingBuyingSlot(serverLevel, serverPlayer, slotId, qty);
+        	}
+        }
 
-        if (slotId >= MARKET_SLOT_COUNT && slotId < this.slots.size()) {
+        if (slotId >= TOTAL_MARKET_SLOTS && slotId < this.slots.size()) {
             if (player.level().isClientSide) {
                 return;
             }
@@ -307,7 +463,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         super.clicked(slotId, dragType, clickType, player);
     }
 
-    private void buyFromMarketSlot(ServerLevel level, ServerPlayer player, int slotId, int requestedQty) {
+    private void buyFromSellingSlot(ServerLevel level, ServerPlayer player, int viewportSlot, int requestedQty) {
         if (!(level.getBlockEntity(this.marketPos) instanceof GeneralMarketBlockEntity marketBE)) {
             return;
         }
@@ -320,7 +476,14 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             return;
         }
 
-        ItemStack displayed = this.marketInventory.getItem(slotId);
+        if (economy.areExportsBlocked()) {
+            this.statusMessage = "Exports locked during " + economy.getMoodState().name() + ".";
+            broadcastChanges();
+            syncToPlayer(player, economy, level, this.statusMessage);
+            return;
+        }
+
+        ItemStack displayed = this.sellingContainer.getItem(viewportSlot);
         if (displayed.isEmpty()) {
             return;
         }
@@ -335,9 +498,9 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             syncToPlayer(player, economy, level, this.statusMessage);
             return;
         }
-        
-        Long cached = this.slotBuyPrices.get(slotId);
-        long unitPrice = Math.max(1L, cached != null ? cached : freshExportPrice(level, economy, item));
+
+        long cached = this.sellingUnitPrices.getOrDefault(viewportSlot, 0L);
+        long unitPrice = Math.max(1L, cached > 0L ? cached : freshExportPrice(level, economy, item));
         long playerFragments = countPlayerEmeraldFragments(player);
 
         int maxAffordable = (int) Math.min(requestedQty, Math.min(availableStock, playerFragments / unitPrice));
@@ -378,6 +541,26 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         syncToPlayer(player, economy, level, this.statusMessage);
     }
 
+    private void sellItemMatchingBuyingSlot(ServerLevel level, ServerPlayer player, int buyingViewportSlot, int requestedQty) {
+        ItemStack displayed = this.buyingContainer.getItem(buyingViewportSlot);
+        if (displayed.isEmpty()) {
+            return;
+        }
+        Item targetItem = displayed.getItem();
+        Inventory inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack candidate = inv.getItem(i);
+            if (!candidate.isEmpty() && candidate.is(targetItem)) {
+                int slotInMenu = TOTAL_MARKET_SLOTS + (i < 9 ? i + 27 : i - 9);
+                sellPlayerItemToMarket(level, player, this.slots.get(slotInMenu), requestedQty);
+                return;
+            }
+        }
+        this.statusMessage = "No " + targetItem.getDescription().getString() + " in inventory to sell.";
+        broadcastChanges();
+        syncToPlayer(player, null, level, this.statusMessage);
+    }
+
     private void sellPlayerItemToMarket(ServerLevel level, ServerPlayer player, Slot playerSlot, int requestedQty) {
         if (!(level.getBlockEntity(this.marketPos) instanceof GeneralMarketBlockEntity marketBE)) {
             return;
@@ -404,12 +587,12 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 
         MarketCategory category = MarketCategory.classify(new ItemStack(item));
         if (economy.areExportsBlocked() && category != MarketCategory.FOOD) {
-            this.statusMessage = "Exports/general sales locked during " + economy.getMoodState().name() + " (Food relief accepted).";
+            this.statusMessage = "General sales locked during " + economy.getMoodState().name() + " (Food relief accepted).";
             broadcastChanges();
             syncToPlayer(player, economy, level, this.statusMessage);
             return;
         }
-        
+
         long unitSellPrice = freshImportPrice(level, economy, item);
         long payout = unitSellPrice * sellQty;
 
@@ -423,7 +606,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         economy.addItemStock(itemId, sellQty);
         economy.addEmeraldFragments(payout);
         givePlayerEmeraldFragments(player, payout);
-        
+
         if (category == MarketCategory.FOOD) {
             int totalFood = VillageMarketUpdater.countStoredUnitsForCategory(economy, MarketCategory.FOOD);
             int totalStock = VillageMarketUpdater.countAllStoredUnits(economy);
@@ -438,9 +621,8 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             );
             economy.setMoodState(nextMood);
         }
-        
-        marketBE.setChanged();
 
+        marketBE.setChanged();
         this.statusMessage = "Sold " + sellQty + "x " + item.getDescription().getString() + " for +" + formatFragments(payout) + ".";
         populateVillageGoods(level, economy);
         broadcastChanges();
@@ -453,11 +635,10 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack stack = inv.getItem(i);
             if (stack.isEmpty()) continue;
-            if (stack.is(Items.EMERALD)) {
-                total += stack.getCount() * 9L;
-            } else if (stack.is(Items.EMERALD_BLOCK)) {
-                total += stack.getCount() * 81L;
-            }
+            Item item = stack.getItem();
+
+            total += stack.getCount()*EmeraldDenomination.resolveFragmentValue(item);
+   
         }
         return total;
     }
@@ -534,9 +715,8 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     }
 
     private static boolean isPureEmeraldCurrency(Item item) {
-        return item == Items.EMERALD || item == Items.EMERALD_BLOCK;
+        return Denoms.contains(item);
     }
-
 
     public static String formatFragments(long fragments) {
         long emeralds = fragments / 9L;
@@ -552,7 +732,8 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     @Override
     public void removed(Player player) {
         super.removed(player);
-        this.marketInventory.stopOpen(player);
+        this.sellingContainer.stopOpen(player);
+        this.buyingContainer.stopOpen(player);
     }
 
     @Override
@@ -565,49 +746,139 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         return ItemStack.EMPTY;
     }
     
-    public long getSellQuote(ResourceLocation itemId) {
-        return sellQuotes.getOrDefault(itemId, 0L);
-    }
-
     public void syncToPlayer(ServerPlayer player, @Nullable VillageEconomy economy,
-            @Nullable ServerLevel level, String status) {
-        MarketCategory.BiomeMultipliers biomeMults = (level != null)
-                ? BiomePriceManager.resolve(level.getBiome(this.marketPos))
-                : null;
-        Map<VillagerProfession, Integer> census = (level != null && economy != null)
-                ? VillageMarketUpdater.scanVillageCensus(level, this.marketPos)
-                : Map.of();
-        syncToPlayer(player, economy, census, biomeMults, status);
-    }
-
-    public void syncToPlayer(
-            ServerPlayer player,
-            @Nullable VillageEconomy economy,
-            Map<VillagerProfession, Integer> census,
-            @Nullable MarketCategory.BiomeMultipliers biomeMults,
-            String status
-    ) {
-        float foodDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.FOOD) : 1.0f;
-        float resDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.RESOURCES) : 1.0f;
-        float goodsDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.GOODS) : 1.0f;
-
-        PacketDistributor.sendToPlayer(player, GeneralMarketSyncPayload.create(
-                marketPos, activeTab, villageName, economy, biomeMults,
-                foodDem, resDem, goodsDem,
-                collectSlotPrices(),
-                collectSellQuotes(player, economy, biomeMults, census),   // changed: now passes biome + census
-                status));
-    }
-
-    private List<GeneralMarketSyncPayload.SlotPrice> collectSlotPrices() {
+	            @Nullable ServerLevel level, String status) {
+    	MarketCategory.BiomeMultipliers biomeMults = (level != null) ? BiomePriceManager.resolve(level.getBiome(this.marketPos)): null;
+    	Map<VillagerProfession, Integer> census = (level != null && economy != null) ? VillageMarketUpdater.scanVillageCensus(level, this.marketPos): Map.of();
+    	syncToPlayer(player, economy, census, biomeMults, status);
+	}
+	
+	public void syncToPlayer(
+			ServerPlayer player,
+			@Nullable VillageEconomy economy,
+			Map<VillagerProfession, Integer> census,
+			@Nullable MarketCategory.BiomeMultipliers biomeMults,
+			String status
+	) {
+		float foodDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.FOOD) : 1.0f;
+		float resDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.RESOURCES) : 1.0f;
+		float goodsDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.GOODS) : 1.0f;
+	
+		long sellScrollState = GeneralMarketSyncPayload.packScroll(this.sellRowOffset, this.sellTotalRows);
+		long buyScrollState = GeneralMarketSyncPayload.packScroll(this.buyRowOffset, this.buyTotalRows);
+	
+		PacketDistributor.sendToPlayer(player, GeneralMarketSyncPayload.create(
+		marketPos, activeTab, villageName, economy, biomeMults,
+		foodDem, resDem, goodsDem,
+		sellScrollState, buyScrollState,
+		collectSlotItems(),
+		collectSlotPrices(),
+		collectSellQuotes(player, economy, biomeMults, census),
+		status));
+		
+		if (activeTab == TAB_TRADES && economy != null && player.level() instanceof ServerLevel sl) {
+			PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, VillagerRoster.build(sl, marketPos)));
+		}
+	}
+	
+	private List<GeneralMarketSyncPayload.SlotPrice> collectSlotPrices() {
         List<GeneralMarketSyncPayload.SlotPrice> out = new ArrayList<>();
-        for (int i = 0; i < MARKET_SLOT_COUNT; i++) {
-            if (!marketInventory.getItem(i).isEmpty()) {
-                out.add(new GeneralMarketSyncPayload.SlotPrice(i, getBuyPriceForSlot(i), getSellPriceForSlot(i)));
+        for (int i = 0; i < GRID_SLOT_COUNT; i++) {
+            long buyPrice = sellingContainer.getItem(i).isEmpty()
+                    ? 0L
+                    : sellingUnitPrices.getOrDefault(i, 0L);
+            long sellPrice = buyingContainer.getItem(i).isEmpty()
+                    ? 0L
+                    : buyingUnitPrices.getOrDefault(i, 0L);
+
+            if (buyPrice > 0L) {
+                out.add(new GeneralMarketSyncPayload.SlotPrice(i, buyPrice, 0L));
+            }
+            if (sellPrice > 0L) {
+                out.add(new GeneralMarketSyncPayload.SlotPrice(GRID_SLOT_COUNT + i, 0L, sellPrice));
             }
         }
         return out;
     }
+
+	public void syncToPlayer(ServerPlayer player, @Nullable VillageEconomy economy, String statusMessage) {
+		ServerLevel serverLevel = player.level() instanceof ServerLevel sl ? sl : null;
+		syncToPlayer(player, economy, serverLevel, statusMessage);
+	}
+	
+	private List<GeneralMarketSyncPayload.SlotItem> collectSlotItems() {
+		List<GeneralMarketSyncPayload.SlotItem> out = new ArrayList<>();
+		for (int i = 0; i < GRID_SLOT_COUNT; i++) {
+			ItemStack sellStack = sellingContainer.getItem(i);
+			if (!sellStack.isEmpty()) {
+				out.add(new GeneralMarketSyncPayload.SlotItem(i,BuiltInRegistries.ITEM.getKey(sellStack.getItem()),sellStack.getCount()));
+			}
+			ItemStack buyStack = buyingContainer.getItem(i);
+			if (!buyStack.isEmpty()) {
+				out.add(new GeneralMarketSyncPayload.SlotItem(GRID_SLOT_COUNT + i,BuiltInRegistries.ITEM.getKey(buyStack.getItem()),buyStack.getCount()));
+			}
+		}
+		return out;
+	}
+	
+	public void applyClientSync(GeneralMarketSyncPayload p) {
+		this.activeTab = Mth.clamp(p.activeTab(), TAB_MARKET, TAB_DENOM);
+		this.marketSlotsActive = (this.activeTab == TAB_MARKET);
+		this.playerSlotsActive = (this.activeTab != TAB_TRADES);
+		
+		this.villageName = p.villageName();
+		this.villageFragments = p.emeraldFragments();
+		this.comfortMultiplier = p.comfortMultiplier();
+		this.moodName = p.moodName();
+		this.exportsBlocked = p.exportsBlocked();
+		this.villagerCount = p.villagerCount();
+		this.bedCount = p.bedCount();
+		this.foodDemandMult = p.foodDemandMult();
+		this.resourceDemandMult = p.resourceDemandMult();
+		this.goodsDemandMult = p.goodsDemandMult();
+		this.biomeFoodMult = p.biomeFoodMult();
+		this.biomeResourceMult = p.biomeResourceMult();
+		this.biomeGoodsMult = p.biomeGoodsMult();
+		this.statusMessage = p.statusMessage();
+		
+		this.sellRowOffset = GeneralMarketSyncPayload.unpackOffset(p.sellScrollState());
+		this.sellTotalRows = GeneralMarketSyncPayload.unpackTotalRows(p.sellScrollState());
+		this.buyRowOffset = GeneralMarketSyncPayload.unpackOffset(p.buyScrollState());
+		this.buyTotalRows = GeneralMarketSyncPayload.unpackTotalRows(p.buyScrollState());
+		
+		this.sellingContainer.clearContent();
+		this.buyingContainer.clearContent();
+		for (GeneralMarketSyncPayload.SlotItem si : p.slotItems()) {
+			if (!BuiltInRegistries.ITEM.containsKey(si.itemId())) continue;
+			Item item = BuiltInRegistries.ITEM.get(si.itemId());
+			if (item == Items.AIR) continue;
+			int count = Math.max(1, Math.min(item.getDefaultMaxStackSize(), si.count()));
+			ItemStack stack = new ItemStack(item, count);
+			if (si.slot() >= 0 && si.slot() < GRID_SLOT_COUNT) {
+				this.sellingContainer.setItem(si.slot(), stack);
+			} else if (si.slot() >= GRID_SLOT_COUNT && si.slot() < TOTAL_MARKET_SLOTS) {
+				this.buyingContainer.setItem(si.slot() - GRID_SLOT_COUNT, stack);
+			}
+		}
+		this.sellingContainer.setChanged();
+		this.buyingContainer.setChanged();
+		
+		this.sellingUnitPrices.clear();
+		this.buyingUnitPrices.clear();
+		for (GeneralMarketSyncPayload.SlotPrice s : p.slotPrices()) {
+			if (s.slot() >= 0 && s.slot() < GRID_SLOT_COUNT) {
+				this.sellingUnitPrices.put(s.slot(), s.buyPrice());
+			} else if (s.slot() >= GRID_SLOT_COUNT && s.slot() < TOTAL_MARKET_SLOTS) {
+				this.buyingUnitPrices.put(s.slot() - GRID_SLOT_COUNT, s.sellPrice());
+			}
+		}
+	
+		this.sellQuotes.clear();
+		for (GeneralMarketSyncPayload.ItemQuote q : p.sellQuotes()) {
+			this.sellQuotes.put(q.itemId(), q.sellPrice());
+		}
+	}
+
 
     private List<GeneralMarketSyncPayload.ItemQuote> collectSellQuotes(
             ServerPlayer player,
@@ -622,49 +893,14 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         Inventory inv = player.getInventory();
         for (int i = 0; i < inv.getContainerSize() && quotes.size() < MAX_QUOTES; i++) {
             ItemStack stack = inv.getItem(i);
-            if (stack.isEmpty() || isPureEmeraldCurrency(stack.getItem())) continue;
+            if (stack.isEmpty() || VillageNeeds.isCurrency(stack)) continue;
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (quotes.containsKey(id)) continue;
-            // Same engine call the sell path uses (what the village pays per unit)
             quotes.put(id, MarketPricingEngine.calculateInputPriceFragments(economy, stack, biomeMults, census));
         }
         List<GeneralMarketSyncPayload.ItemQuote> out = new ArrayList<>(quotes.size());
         quotes.forEach((id, price) -> out.add(new GeneralMarketSyncPayload.ItemQuote(id, price)));
         return out;
-    }
-
-    public void syncToPlayer(ServerPlayer player, @Nullable VillageEconomy economy, String statusMessage) {
-        ServerLevel serverLevel = player.level() instanceof ServerLevel sl ? sl : null;
-        syncToPlayer(player, economy, serverLevel, statusMessage);
-    }
-
-    public void applyClientSync(GeneralMarketSyncPayload p) {
-        this.activeTab = p.activeTab();
-        this.villageName = p.villageName();
-        this.villageFragments = p.emeraldFragments();
-        this.comfortMultiplier = p.comfortMultiplier();
-        this.moodName = p.moodName();
-        this.exportsBlocked = p.exportsBlocked();
-        this.villagerCount = p.villagerCount();
-        this.bedCount = p.bedCount();
-        this.foodDemandMult = p.foodDemandMult();
-        this.resourceDemandMult = p.resourceDemandMult();
-        this.goodsDemandMult = p.goodsDemandMult();
-        this.biomeFoodMult = p.biomeFoodMult();
-        this.biomeResourceMult = p.biomeResourceMult();
-        this.biomeGoodsMult = p.biomeGoodsMult();
-        this.statusMessage = p.statusMessage();
-
-        this.slotBuyPrices.clear();
-        this.slotSellPrices.clear();
-        for (GeneralMarketSyncPayload.SlotPrice s : p.slotPrices()) {
-            this.slotBuyPrices.put(s.slot(), s.buyPrice());
-            this.slotSellPrices.put(s.slot(), s.sellPrice());
-        }
-        this.sellQuotes.clear();
-        for (GeneralMarketSyncPayload.ItemQuote q : p.sellQuotes()) {
-            this.sellQuotes.put(q.itemId(), q.sellPrice());
-        }
     }
 
     private static final class MarketDisplaySlot extends Slot {
@@ -691,15 +927,100 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         }
     }
     
+    public void populateForActiveTab(ServerLevel level, @Nullable VillageEconomy economy) {
+        if (economy != null) {
+            VillageNeeds.refreshIfStale(level, this.marketPos, economy);
+        }
+        if (this.activeTab == TAB_MARKET) {
+            populateVillageGoods(level, economy);
+        } else {
+            sellingContainer.clearContent();
+            buyingContainer.clearContent();
+            sellingUnitPrices.clear();
+            sellingDbStocks.clear();
+            buyingUnitPrices.clear();
+            buyingDbStocks.clear();
+            sellingContainer.setChanged();
+            buyingContainer.setChanged();
+            refreshHeaderFromEconomy(economy);
+        }
+    }
+
+    private void refreshHeaderFromEconomy(@Nullable VillageEconomy economy) {
+        if (economy == null) {
+            this.villageName = "Unlinked Market";
+            this.moodName = "NORMAL";
+            this.exportsBlocked = false;
+            this.comfortMultiplier = 1.0f;
+            this.villagerCount = 0;
+            this.bedCount = 0;
+            this.villageFragments = 0L;
+            return;
+        }
+        this.villageName = "Village #" + economy.getVillageId().toString().substring(0, 8);
+        this.moodName = economy.getMoodState().name();
+        this.exportsBlocked = economy.areExportsBlocked();
+        this.comfortMultiplier = economy.getComfortMultiplier();
+        this.villagerCount = Math.max(1, economy.getVillagerCount());
+        this.bedCount = economy.getBedCount();
+        this.villageFragments = economy.getEmeraldFragments();
+    }
+    
+    private static final class PlayerSlot extends Slot {
+        private final GeneralMarketMenu parentMenu;
+
+        public PlayerSlot(GeneralMarketMenu parentMenu, Container container, int slot, int x, int y) {
+            super(container, slot, x, y);
+            this.parentMenu = parentMenu;
+        }
+
+        @Override
+        public boolean isActive() {
+            return this.parentMenu.isPlayerSlotsActive();
+        }
+    }
+
     private long freshExportPrice(ServerLevel level, VillageEconomy economy, Item item) {
-        return MarketPricingEngine.calculateExportPriceFragments(economy, new ItemStack(item),
+        return MarketPricingEngine.calculateExportPriceFragments(
+                economy,
+                new ItemStack(item),
                 BiomePriceManager.resolve(level.getBiome(marketPos)),
-                VillageMarketUpdater.scanVillageCensus(level, marketPos));
+                VillageMarketUpdater.scanVillageCensus(level, marketPos)
+        );
     }
 
     private long freshImportPrice(ServerLevel level, VillageEconomy economy, Item item) {
-        return MarketPricingEngine.calculateInputPriceFragments(economy, new ItemStack(item),
+        return MarketPricingEngine.calculateInputPriceFragments(
+                economy,
+                new ItemStack(item),
                 BiomePriceManager.resolve(level.getBiome(marketPos)),
-                VillageMarketUpdater.scanVillageCensus(level, marketPos));
+                VillageMarketUpdater.scanVillageCensus(level, marketPos)
+        );
+    }
+    
+    public void setPlayerSlotsActive(boolean active) {
+        this.playerSlotsActive = active;
+    }
+
+    public boolean isPlayerSlotsActive() {
+        return this.playerSlotsActive;
+    }
+
+    public List<VillagerRoster.VillagerInfo> getRoster() {
+        return this.roster;
+    }
+
+    public void setRoster(List<VillagerRoster.VillagerInfo> roster) {
+        this.roster = roster != null ? List.copyOf(roster) : List.of();
+    }
+
+    public void setActiveTab(int activeTab) {
+        this.activeTab = Mth.clamp(activeTab, TAB_MARKET, TAB_DENOM);
+        this.marketSlotsActive = (this.activeTab == TAB_MARKET);
+        this.playerSlotsActive = (this.activeTab != TAB_TRADES);
+    }
+
+    public static long fallbackBasePrice(Item item) {
+        return PriceCatalog.resolve(item).base();
     }
 }

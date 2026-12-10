@@ -164,7 +164,7 @@ public class DenominationsScreen extends AbstractContainerScreen<DenominationsMe
             guiGraphics.fill(cardX, rowY, cardX + cardW - 72, rowY + rowH, CARD_BG);
             guiGraphics.renderOutline(cardX, rowY, cardW - 72, rowH, CARD_BORDER);
 
-            String label = shortDenomName(denom) + " (" + denom.fragmentsPerUnit() + "f)";
+            String label = shortDenomName(denom) + " (" + denom.getFragmentsPerUnit() + "f)";
             guiGraphics.drawString(this.font, label, cardX + 5, rowY + 4, TEXT_PRIMARY, false);
         }
     }

@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.client.screen;
 
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.network.GeneralMarketActionPayload;
+import com.create.EmeraldTycoon.network.MarketScrollPayload;
 import com.create.EmeraldTycoon.network.OpenDenominationsPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
@@ -26,8 +27,16 @@ import java.util.Locale;
 public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMenu> {
 
     private enum Tab {
-        TRADE,
-        STATS
+        MARKET(GeneralMarketMenu.TAB_MARKET),
+        TRADES(GeneralMarketMenu.TAB_TRADES),
+        STATS(GeneralMarketMenu.TAB_STATS),
+        DENOM(GeneralMarketMenu.TAB_DENOM);
+
+        final int index;
+
+        Tab(int index) {
+            this.index = index;
+        }
     }
 
     private static final int PANEL_BG = 0xEE121417;
@@ -39,35 +48,51 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     private static final int SCROLL_THUMB = 0xFF3CCB7F;
     private static final int TEXT_PRIMARY = 0xF0F4F8;
     private static final int TEXT_ACCENT = 0x5CE69A;
+    private static final int TEXT_BUY_TAG = 0x56CCF2;
     private static final int TEXT_MUTED = 0x9AA5B1;
     private static final int TEXT_WARN = 0xF59E0B;
 
     private static final int LINE_HEIGHT = 10;
+    private static final int SCROLL_BAR_W = 6;
+    private static final int GRID_PIXEL_H = GeneralMarketMenu.GRID_ROWS * 18; // 36px
     private static final int V_SCROLL_BAR_W = 5;
     private static final int H_SCROLL_BAR_H = 4;
 
     private final Inventory playerInventory;
-    private Tab activeTab = Tab.TRADE;
-    private Button tradeTabButton;
-    private Button statsTabButton;
+    private Tab activeTab = Tab.MARKET;
 
+    private Button marketTabButton;
+    private Button tradesTabButton;
+    private Button statsTabButton;
+    private Button denomTabButton;
+
+    // Independent scroll state for Village Selling (top 9x2) & Village Buying (bottom 9x2)
+    private int clientSellRowOffset = 0;
+    private int clientBuyRowOffset = 0;
+    private boolean draggingSellScroll = false;
+    private boolean draggingBuyScroll = false;
+
+    // Stats tab scroll state
     private double statsVerticalScroll = 0.0;
     private double statsHorizontalScroll = 0.0;
     private boolean draggingVerticalBar = false;
     private boolean draggingHorizontalBar = false;
-    
+
     private long lastQuoteRequestMs = 0L;
+    
+    private VillagerPanel tradesPanel;
+    private int tradesRefreshTicks = 0;
 
     public GeneralMarketScreen(GeneralMarketMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
 
         this.playerInventory = playerInventory;
-        this.imageWidth = 186;
-        this.imageHeight = 192;
+        this.imageWidth = 192;
+        this.imageHeight = 232;
         this.titleLabelX = 12;
         this.titleLabelY = 8;
         this.inventoryLabelX = 12;
-        this.inventoryLabelY = 94;
+        this.inventoryLabelY = 136;
     }
 
     @Override
@@ -75,49 +100,106 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         super.init();
 
         int tabY = this.topPos + 20;
-        this.tradeTabButton = this.addRenderableWidget(
-                Button.builder(Component.literal("Trade"), btn -> setTab(Tab.TRADE))
-                        .bounds(this.leftPos + 12, tabY, 50, 14)
+        int startX = this.leftPos + 12;
+        int btnW = 40;
+        int gap = 2;
+
+        this.marketTabButton = this.addRenderableWidget(
+                Button.builder(Component.literal("Market"), btn -> selectTab(Tab.MARKET))
+                        .bounds(startX, tabY, btnW, 14)
+                        .build()
+        );
+
+        this.tradesTabButton = this.addRenderableWidget(
+                Button.builder(Component.literal("Trades"), btn -> selectTab(Tab.TRADES))
+                        .bounds(startX + (btnW + gap), tabY, btnW, 14)
                         .build()
         );
 
         this.statsTabButton = this.addRenderableWidget(
-                Button.builder(Component.literal("Stats"), btn -> setTab(Tab.STATS))
-                        .bounds(this.leftPos + 66, tabY, 50, 14)
+                Button.builder(Component.literal("Stats"), btn -> selectTab(Tab.STATS))
+                        .bounds(startX + (btnW + gap) * 2, tabY, btnW, 14)
                         .build()
         );
 
-        applyTabState();
-
-        this.addRenderableWidget(
-                Button.builder(Component.literal("Denoms"), btn -> {
-                    if (this.minecraft != null && this.minecraft.player != null) {
-                        PacketDistributor.sendToServer(new OpenDenominationsPayload(this.menu.getMarketPos()));
-                    }
-                })
-                        .bounds(this.leftPos + this.imageWidth - 62, tabY, 50, 14)
+        this.denomTabButton = this.addRenderableWidget(
+                Button.builder(Component.literal("Denom"), btn -> selectTab(Tab.DENOM))
+                        .bounds(startX + (btnW + gap) * 3, tabY, btnW, 14)
                         .build()
         );
-    }
 
-    private void setTab(Tab newTab) {
-        this.activeTab = newTab;
-        if (newTab == Tab.STATS) {
-            this.statsVerticalScroll = 0.0;
-            this.statsHorizontalScroll = 0.0;
+        if (this.tradesPanel == null) {
+            this.tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
         }
-        applyTabState();
+        
+        applyTabButtonState();
     }
 
-    private void applyTabState() {
-        boolean isTrade = (this.activeTab == Tab.TRADE);
-        this.menu.setMarketSlotsActive(isTrade);
-        if (this.tradeTabButton != null) {
-            this.tradeTabButton.active = !isTrade;
+    private void selectTab(Tab tab) {
+    	if (tab == Tab.DENOM) {
+    	    if (this.minecraft != null && this.minecraft.player != null) {
+    	        PacketDistributor.sendToServer(new OpenDenominationsPayload(this.menu.getMarketPos()));
+    	    }
+    	    return;
+    	}
+
+    	this.activeTab = tab;
+    	if (tab == Tab.STATS) {
+    	    this.statsVerticalScroll = 0.0;
+    	    this.statsHorizontalScroll = 0.0;
+    	}
+    	this.menu.setActiveTab(tab.index);
+    	applyTabButtonState();
+
+    	PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+    	        this.menu.getMarketPos(),
+    	        GeneralMarketActionPayload.ActionType.SELECT_TAB,
+    	        tab.index,
+    	        0,
+    	        null,
+    	        0L
+    	));
+    }
+
+    private void applyTabButtonState() {
+        boolean isMarket = (this.activeTab == Tab.MARKET);
+        this.menu.setMarketSlotsActive(isMarket);
+        if (this.marketTabButton != null) {
+            this.marketTabButton.active = (this.activeTab != Tab.MARKET);
+        }
+        if (this.tradesTabButton != null) {
+            this.tradesTabButton.active = (this.activeTab != Tab.TRADES);
         }
         if (this.statsTabButton != null) {
-            this.statsTabButton.active = isTrade;
+            this.statsTabButton.active = (this.activeTab != Tab.STATS);
         }
+        if (this.denomTabButton != null) {
+            this.denomTabButton.active = true;
+        }
+    }
+
+    private int sellingBoxX() {
+        return this.leftPos + GeneralMarketMenu.SELLING_GRID_X - 1;
+    }
+
+    private int sellingBoxY() {
+        return this.topPos + GeneralMarketMenu.SELLING_GRID_Y - 1;
+    }
+
+    private int buyingBoxX() {
+        return this.leftPos + GeneralMarketMenu.BUYING_GRID_X - 1;
+    }
+
+    private int buyingBoxY() {
+        return this.topPos + GeneralMarketMenu.BUYING_GRID_Y - 1;
+    }
+
+    private int sellScrollBarX() {
+        return sellingBoxX() + GeneralMarketMenu.GRID_COLS * 18 + 2;
+    }
+
+    private int buyScrollBarX() {
+        return buyingBoxX() + GeneralMarketMenu.GRID_COLS * 18 + 2;
     }
 
     private int statsBoxX() {
@@ -125,7 +207,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     }
 
     private int statsBoxY() {
-        return this.topPos + 45;
+        return this.topPos + 47;
     }
 
     private int statsBoxW() {
@@ -133,7 +215,156 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     }
 
     private int statsBoxH() {
-        return 46;
+        return 80;
+    }
+
+    private String fitLineToWidth(String raw, int maxWidth) {
+        if (this.font.width(raw) <= maxWidth) {
+            return raw;
+        }
+        String ellipsis = "...";
+        int avail = Math.max(0, maxWidth - this.font.width(ellipsis));
+        return this.font.plainSubstrByWidth(raw, avail) + ellipsis;
+    }
+
+    @Override
+    protected void renderBg(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
+        int x = this.leftPos;
+        int y = this.topPos;
+
+        guiGraphics.fill(x, y, x + this.imageWidth, y + this.imageHeight, PANEL_BG);
+        guiGraphics.renderOutline(x, y, this.imageWidth, this.imageHeight, PANEL_BORDER);
+        guiGraphics.renderOutline(x + 1, y + 1, this.imageWidth - 2, this.imageHeight - 2, 0x403CCB7F);
+
+        String status = this.menu.getStatusMessage();
+        if (status != null && !status.isBlank()) {
+            int statusColor = this.menu.isExportsBlocked() ? TEXT_WARN : TEXT_MUTED;
+            String fittedStatus = fitLineToWidth(status, this.imageWidth - 24);
+            guiGraphics.drawString(this.font, fittedStatus, x + 12, y + 36, statusColor, false);
+        }
+        
+        if (this.activeTab == Tab.TRADES && this.tradesPanel != null) {
+            this.tradesPanel.render(guiGraphics, this.leftPos + 12, this.topPos + 46, this.imageWidth - 24, 168, mouseX, mouseY);
+            this.tradesPanel.renderTooltip(guiGraphics, mouseX, mouseY);
+        }
+
+        if (this.activeTab == Tab.MARKET) {
+            renderMarketDualGrids(guiGraphics, x, y);
+        } else if (this.activeTab == Tab.TRADES) {
+        	drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
+            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+        } else if (this.activeTab == Tab.STATS) {
+            renderScrollableStatsBox(guiGraphics);
+        }
+
+        // Player inventory + hotbar
+        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
+        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+    }
+
+    private void renderMarketDualGrids(GuiGraphics guiGraphics, int x, int y) {
+        // Top inventory: Village Selling (player buys from village)
+        guiGraphics.drawString(this.font, "Village Selling (Buy)", x + 12, y + 39, TEXT_ACCENT, false);
+        drawSlotGrid(
+                guiGraphics,
+                x + GeneralMarketMenu.SELLING_GRID_X,
+                y + GeneralMarketMenu.SELLING_GRID_Y,
+                GeneralMarketMenu.GRID_COLS,
+                GeneralMarketMenu.GRID_ROWS
+        );
+        renderGridScrollbar(
+                guiGraphics,
+                sellScrollBarX(),
+                sellingBoxY(),
+                GRID_PIXEL_H,
+                this.menu.getSellTotalRows(),
+                GeneralMarketMenu.GRID_ROWS,
+                Math.max(this.clientSellRowOffset, this.menu.getSellRowOffset())
+        );
+
+        // Bottom inventory: Village Buying (village buys from player)
+        guiGraphics.drawString(this.font, "Village Buying (Sell)", x + 12, y + 89, TEXT_BUY_TAG, false);
+        drawSlotGrid(
+                guiGraphics,
+                x + GeneralMarketMenu.BUYING_GRID_X,
+                y + GeneralMarketMenu.BUYING_GRID_Y,
+                GeneralMarketMenu.GRID_COLS,
+                GeneralMarketMenu.GRID_ROWS
+        );
+        renderGridScrollbar(
+                guiGraphics,
+                buyScrollBarX(),
+                buyingBoxY(),
+                GRID_PIXEL_H,
+                this.menu.getBuyTotalRows(),
+                GeneralMarketMenu.GRID_ROWS,
+                Math.max(this.clientBuyRowOffset, this.menu.getBuyRowOffset())
+        );
+    }
+
+    private void renderGridScrollbar(
+            GuiGraphics guiGraphics,
+            int barX,
+            int barY,
+            int barH,
+            int totalRows,
+            int visibleRows,
+            int rowOffset
+    ) {
+        guiGraphics.fill(barX, barY, barX + SCROLL_BAR_W, barY + barH, SCROLL_TRACK);
+        guiGraphics.renderOutline(barX, barY, SCROLL_BAR_W, barH, SLOT_BORDER);
+
+        int maxOffset = Math.max(0, totalRows - visibleRows);
+        int innerH = Math.max(4, barH - 2);
+        if (maxOffset <= 0) {
+            guiGraphics.fill(barX + 1, barY + 1, barX + SCROLL_BAR_W - 1, barY + 1 + innerH, 0x553CCB7F);
+            return;
+        }
+
+        int thumbH = Math.max(8, (int) Math.round(innerH * ((double) visibleRows / totalRows)));
+        int thumbRange = Math.max(1, innerH - thumbH);
+        int clampedOffset = Mth.clamp(rowOffset, 0, maxOffset);
+        int thumbY = barY + 1 + (int) Math.round((clampedOffset / (double) maxOffset) * thumbRange);
+        guiGraphics.fill(barX + 1, thumbY, barX + SCROLL_BAR_W - 1, thumbY + thumbH, SCROLL_THUMB);
+    }
+
+    private void renderTradesPlaceholderPanel(GuiGraphics guiGraphics, int x, int y) {
+        int boxX = x + 12;
+        int boxY = y + 47;
+        int boxW = this.imageWidth - 24;
+        int boxH = 80;
+
+        guiGraphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, SLOT_BG);
+        guiGraphics.renderOutline(boxX, boxY, boxW, boxH, SLOT_BORDER);
+
+        String title = (this.menu.getVillageName() != null && !this.menu.getVillageName().isBlank())
+                ? this.menu.getVillageName() + " - Villager Roster"
+                : "Villager Roster";
+        guiGraphics.drawString(this.font, fitLineToWidth(title, boxW - 10), boxX + 5, boxY + 5, TEXT_ACCENT, false);
+        guiGraphics.drawString(
+                this.font,
+                "Tracked Villagers: " + this.menu.getVillagerCount(),
+                boxX + 5,
+                boxY + 17,
+                TEXT_PRIMARY,
+                false
+        );
+        guiGraphics.drawString(
+                this.font,
+                fitLineToWidth("Select a villager to fulfill trades & tier-up.", boxW - 10),
+                boxX + 5,
+                boxY + 31,
+                TEXT_MUTED,
+                false
+        );
+        guiGraphics.drawString(
+                this.font,
+                fitLineToWidth("Name tags, trade overrides & details coming here.", boxW - 10),
+                boxX + 5,
+                boxY + 43,
+                TEXT_MUTED,
+                false
+        );
     }
 
     private List<String> buildStatsLines() {
@@ -141,18 +372,18 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 ? this.menu.getVillageName()
                 : "Village";
         String mood = this.menu.getMoodName();
-        String exportStatus = this.menu.isExportsBlocked() ? "BLOCKED (Food Relief Open)" : "OPEN";
+        String exportStatus = this.menu.isExportsBlocked() ? "BLOCKED (Food Relief)" : "OPEN";
         double bedRatio = this.menu.getVillagerCount() > 0
                 ? (double) this.menu.getBedCount() / (double) this.menu.getVillagerCount()
                 : 0.0;
 
         List<String> lines = new ArrayList<>();
-        lines.add(villageLabel + "  [" + mood + "]");
+        lines.add(villageLabel + " [" + mood + "]");
         lines.add("Exports: " + exportStatus);
-        lines.add("Pop: " + this.menu.getVillagerCount() + "  Beds: " + this.menu.getBedCount()
+        lines.add("Pop: " + this.menu.getVillagerCount() + " Beds: " + this.menu.getBedCount()
                 + String.format(Locale.ROOT, " (%.2f/v)", bedRatio));
         lines.add("Comfort: " + formatMult(this.menu.getComfortMultiplier())
-                + "  Vault: " + GeneralMarketMenu.formatFragments(this.menu.getVillageFragments()));
+                + " Vault: " + GeneralMarketMenu.formatFragments(this.menu.getVillageFragments()));
         lines.add("Demand F/R/G: " + formatMult(this.menu.getFoodDemandMult())
                 + " / " + formatMult(this.menu.getResourceDemandMult())
                 + " / " + formatMult(this.menu.getGoodsDemandMult()));
@@ -180,47 +411,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         return Math.max(0, maxLineWidth(lines) - textAreaW);
     }
 
-    private String fitLineToWidth(String raw, int maxWidth) {
-        if (this.font.width(raw) <= maxWidth) {
-            return raw;
-        }
-        String ellipsis = "...";
-        int avail = Math.max(0, maxWidth - this.font.width(ellipsis));
-        return this.font.plainSubstrByWidth(raw, avail) + ellipsis;
-    }
-
-    @Override
-    protected void renderBg(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
-        int x = this.leftPos;
-        int y = this.topPos;
-
-        guiGraphics.fill(x, y, x + this.imageWidth, y + this.imageHeight, PANEL_BG);
-        guiGraphics.renderOutline(x, y, this.imageWidth, this.imageHeight, PANEL_BORDER);
-        guiGraphics.renderOutline(x + 1, y + 1, this.imageWidth - 2, this.imageHeight - 2, 0x403CCB7F);
-
-        String status = this.menu.getStatusMessage();
-        if (status != null && !status.isBlank()) {
-            int statusColor = this.menu.isExportsBlocked() ? TEXT_WARN : TEXT_MUTED;
-            String fittedStatus = fitLineToWidth(status, this.imageWidth - 24);
-            guiGraphics.drawString(this.font, fittedStatus, x + 12, y + 36, statusColor, false);
-        }
-
-        if (this.activeTab == Tab.TRADE) {
-            drawSlotGrid(
-                    guiGraphics,
-                    x + GeneralMarketMenu.MARKET_GRID_X,
-                    y + GeneralMarketMenu.MARKET_GRID_Y,
-                    GeneralMarketMenu.MARKET_COLS,
-                    GeneralMarketMenu.MARKET_ROWS
-            );
-        } else {
-            renderScrollableStatsBox(guiGraphics);
-        }
-
-        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
-        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
-    }
-
     private void renderScrollableStatsBox(GuiGraphics guiGraphics) {
         int boxX = statsBoxX();
         int boxY = statsBoxY();
@@ -233,7 +423,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         List<String> lines = buildStatsLines();
         int baseTextW = boxW - 10;
 
-        // Determine bars iteratively so both axes account for each other cleanly
         boolean hasHBar = maxLineWidth(lines) > baseTextW;
         int maxVScroll = maxVerticalScroll(lines, hasHBar);
         boolean hasVBar = maxVScroll > 0;
@@ -290,8 +479,75 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         }
     }
 
+    private void sendScrollRow(boolean buyingGrid, int targetRow) {
+        int totalRows = buyingGrid ? this.menu.getBuyTotalRows() : this.menu.getSellTotalRows();
+        int maxOffset = Math.max(0, totalRows - GeneralMarketMenu.GRID_ROWS);
+        int clamped = Mth.clamp(targetRow, 0, maxOffset);
+
+        if (buyingGrid) {
+            if (clamped == this.clientBuyRowOffset) return;
+            this.clientBuyRowOffset = clamped;
+        } else {
+            if (clamped == this.clientSellRowOffset) return;
+            this.clientSellRowOffset = clamped;
+        }
+
+        this.menu.setScrollRowOffset(buyingGrid, clamped);
+        PacketDistributor.sendToServer(new MarketScrollPayload(this.menu.getMarketPos(), buyingGrid, clamped));
+    }
+
+    private boolean isInsideSellingArea(double mouseX, double mouseY) {
+        int x0 = sellingBoxX();
+        int y0 = sellingBoxY();
+        int x1 = sellScrollBarX() + SCROLL_BAR_W;
+        int y1 = y0 + GRID_PIXEL_H;
+        return mouseX >= x0 && mouseX <= x1 && mouseY >= y0 && mouseY <= y1;
+    }
+
+    private boolean isInsideBuyingArea(double mouseX, double mouseY) {
+        int x0 = buyingBoxX();
+        int y0 = buyingBoxY();
+        int x1 = buyScrollBarX() + SCROLL_BAR_W;
+        int y1 = y0 + GRID_PIXEL_H;
+        return mouseX >= x0 && mouseX <= x1 && mouseY >= y0 && mouseY <= y1;
+    }
+
+    private boolean isInsideSellScrollBar(double mouseX, double mouseY) {
+        int bx = sellScrollBarX();
+        int by = sellingBoxY();
+        return mouseX >= bx - 1 && mouseX <= bx + SCROLL_BAR_W + 1 && mouseY >= by && mouseY <= by + GRID_PIXEL_H;
+    }
+
+    private boolean isInsideBuyScrollBar(double mouseX, double mouseY) {
+        int bx = buyScrollBarX();
+        int by = buyingBoxY();
+        return mouseX >= bx - 1 && mouseX <= bx + SCROLL_BAR_W + 1 && mouseY >= by && mouseY <= by + GRID_PIXEL_H;
+    }
+
+    private void updateGridScrollFromY(boolean buyingGrid, double mouseY, int barY, int barH, int totalRows) {
+        int maxOffset = Math.max(0, totalRows - GeneralMarketMenu.GRID_ROWS);
+        if (maxOffset <= 0) return;
+        double ratio = Mth.clamp((mouseY - barY) / (double) Math.max(1, barH), 0.0, 1.0);
+        int targetRow = (int) Math.round(ratio * maxOffset);
+        sendScrollRow(buyingGrid, targetRow);
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (this.activeTab == Tab.MARKET && scrollY != 0.0) {
+            int delta = scrollY > 0 ? -1 : 1;
+            if (isInsideSellingArea(mouseX, mouseY)) {
+                int current = Math.max(this.clientSellRowOffset, this.menu.getSellRowOffset());
+                sendScrollRow(false, current + delta);
+                return true;
+            }
+            if (isInsideBuyingArea(mouseX, mouseY)) {
+                int current = Math.max(this.clientBuyRowOffset, this.menu.getBuyRowOffset());
+                sendScrollRow(true, current + delta);
+                return true;
+            }
+        }
+
         if (this.activeTab == Tab.STATS && isInsideStatsBox(mouseX, mouseY)) {
             List<String> lines = buildStatsLines();
             int baseTextW = statsBoxW() - 10;
@@ -321,11 +577,27 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 return true;
             }
         }
+        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseScrolled(mouseX, mouseY, scrollY)) {
+            return true;
+        }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && this.activeTab == Tab.MARKET) {
+            if (isInsideSellScrollBar(mouseX, mouseY)) {
+                this.draggingSellScroll = true;
+                updateGridScrollFromY(false, mouseY, sellingBoxY(), GRID_PIXEL_H, this.menu.getSellTotalRows());
+                return true;
+            }
+            if (isInsideBuyScrollBar(mouseX, mouseY)) {
+                this.draggingBuyScroll = true;
+                updateGridScrollFromY(true, mouseY, buyingBoxY(), GRID_PIXEL_H, this.menu.getBuyTotalRows());
+                return true;
+            }
+        }
+
         if (this.activeTab == Tab.STATS && button == 0) {
             List<String> lines = buildStatsLines();
             int baseTextW = statsBoxW() - 10;
@@ -348,11 +620,25 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 return true;
             }
         }
+        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseClicked(mouseX, mouseY, button)) {
+            return true;
+        }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (button == 0 && this.activeTab == Tab.MARKET) {
+            if (this.draggingSellScroll) {
+                updateGridScrollFromY(false, mouseY, sellingBoxY(), GRID_PIXEL_H, this.menu.getSellTotalRows());
+                return true;
+            }
+            if (this.draggingBuyScroll) {
+                updateGridScrollFromY(true, mouseY, buyingBoxY(), GRID_PIXEL_H, this.menu.getBuyTotalRows());
+                return true;
+            }
+        }
+
         if (button == 0 && this.activeTab == Tab.STATS) {
             List<String> lines = buildStatsLines();
             int baseTextW = statsBoxW() - 10;
@@ -379,6 +665,8 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button == 0) {
+            this.draggingSellScroll = false;
+            this.draggingBuyScroll = false;
             this.draggingVerticalBar = false;
             this.draggingHorizontalBar = false;
         }
@@ -442,27 +730,44 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     }
 
     private void renderMarketPriceLabels(GuiGraphics guiGraphics) {
-        if (this.activeTab != Tab.TRADE) {
+        if (this.activeTab != Tab.MARKET) {
             return;
         }
 
-        for (int i = 0; i < GeneralMarketMenu.MARKET_SLOT_COUNT; i++) {
+        // Selling viewport price labels (slots 0..17)
+        for (int i = 0; i < GeneralMarketMenu.GRID_SLOT_COUNT; i++) {
             Slot slot = this.menu.slots.get(i);
             if (!slot.isActive() || !slot.hasItem()) {
                 continue;
             }
-            String label = compactPriceLabel(this.menu.getBuyPriceForSlot(i));
-            float scale = 0.75f;
-            int scaledWidth = Math.round(this.font.width(label) * scale);
-            int drawX = this.leftPos + slot.x + 16 - scaledWidth;
-            int drawY = this.topPos + slot.y - 2;
-
-            guiGraphics.pose().pushPose();
-            guiGraphics.pose().translate(drawX, drawY, 300f);
-            guiGraphics.pose().scale(scale, scale, 1f);
-            guiGraphics.drawString(this.font, label, 0, 0, TEXT_ACCENT, true);
-            guiGraphics.pose().popPose();
+            long price = this.menu.getSellingUnitPrice(i);
+            if (price <= 0L) continue;
+            drawMiniTag(guiGraphics, slot, compactPriceLabel(price), TEXT_ACCENT);
         }
+
+        // Buying viewport price labels (slots 18..35)
+        for (int i = 0; i < GeneralMarketMenu.GRID_SLOT_COUNT; i++) {
+            Slot slot = this.menu.slots.get(GeneralMarketMenu.GRID_SLOT_COUNT + i);
+            if (!slot.isActive() || !slot.hasItem()) {
+                continue;
+            }
+            long price = this.menu.getBuyingUnitPrice(i);
+            if (price <= 0L) continue;
+            drawMiniTag(guiGraphics, slot, "+" + compactPriceLabel(price), TEXT_BUY_TAG);
+        }
+    }
+
+    private void drawMiniTag(GuiGraphics guiGraphics, Slot slot, String label, int color) {
+        float scale = 0.75f;
+        int scaledWidth = Math.round(this.font.width(label) * scale);
+        int drawX = this.leftPos + slot.x + 16 - scaledWidth;
+        int drawY = this.topPos + slot.y - 2;
+
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(drawX, drawY, 300f);
+        guiGraphics.pose().scale(scale, scale, 1f);
+        guiGraphics.drawString(this.font, label, 0, 0, color, true);
+        guiGraphics.pose().popPose();
     }
 
     @Override
@@ -490,19 +795,29 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         ItemStack stack = this.hoveredSlot.getItem();
         List<Component> lines = new ArrayList<>(this.getTooltipFromItem(this.minecraft, stack));
 
-        if (this.hoveredSlot.index < GeneralMarketMenu.MARKET_SLOT_COUNT && this.activeTab == Tab.TRADE) {
-            long buyPrice = this.menu.getBuyPriceForSlot(this.hoveredSlot.index);
-            lines.add(Component.literal("Buy Price: " + GeneralMarketMenu.formatFragments(buyPrice) + " / ea")
+        if (this.activeTab == Tab.MARKET && this.hoveredSlot.index < GeneralMarketMenu.GRID_SLOT_COUNT) {
+            long buyPrice = this.menu.getSellingUnitPrice(this.hoveredSlot.index);
+            lines.add(Component.literal("Buy from Village: " + GeneralMarketMenu.formatFragments(buyPrice) + " / ea")
                     .withStyle(ChatFormatting.GREEN));
             lines.add(Component.literal("Click to Buy (Shift: x8)")
                     .withStyle(ChatFormatting.GRAY));
-        } else if (this.hoveredSlot.index >= GeneralMarketMenu.MARKET_SLOT_COUNT) {
+        } else if (this.activeTab == Tab.MARKET
+                && this.hoveredSlot.index >= GeneralMarketMenu.GRID_SLOT_COUNT
+                && this.hoveredSlot.index < GeneralMarketMenu.TOTAL_MARKET_SLOTS) {
+            int buyingIdx = this.hoveredSlot.index - GeneralMarketMenu.GRID_SLOT_COUNT;
+            long sellPrice = this.menu.getBuyingUnitPrice(buyingIdx);
+            lines.add(Component.literal("Village Buys For: +" + GeneralMarketMenu.formatFragments(sellPrice) + " / ea")
+                    .withStyle(ChatFormatting.AQUA));
+            lines.add(Component.literal("Click to Sell from Inventory (Shift: x8)")
+                    .withStyle(ChatFormatting.GRAY));
+        } else if (this.hoveredSlot.index >= GeneralMarketMenu.TOTAL_MARKET_SLOTS) {
             ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
             long unitSell = this.menu.getSellQuote(itemId);
             if (unitSell > 0L) {
-                lines.add(Component.literal("Sell Value: +" + GeneralMarketMenu.formatFragments(unitSell) + " / ea")
+                lines.add(Component.literal("Sell to Village: +" + GeneralMarketMenu.formatFragments(unitSell) + " / ea")
                         .withStyle(ChatFormatting.AQUA));
-                lines.add(Component.literal("Click to Sell to Market").withStyle(ChatFormatting.GRAY));
+                lines.add(Component.literal("Click to Sell (Shift: x8)")
+                        .withStyle(ChatFormatting.GRAY));
             } else if (!stack.is(Items.EMERALD) && !stack.is(Items.EMERALD_BLOCK)) {
                 requestQuoteRefresh();
             }
@@ -511,12 +826,27 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         guiGraphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
     }
     
+    @Override
+    protected void containerTick() {
+        super.containerTick();
+        if (this.activeTab == Tab.TRADES && ++this.tradesRefreshTicks >= 20) {
+            this.tradesRefreshTicks = 0;
+            PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+                    this.menu.getMarketPos(),
+                    GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
+                    this.activeTab.index,
+                    0,
+                    null,
+                    0L
+            ));
+        }
+    }
 
-	private void requestQuoteRefresh() {
-	    long now = Util.getMillis();
-	    if (now - lastQuoteRequestMs < 1000L) return;
-	    lastQuoteRequestMs = now;
-	    PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-	            this.menu.getMarketPos(), GeneralMarketActionPayload.ActionType.REFRESH_SYNC, 0, 0, null, 0L));
-	}
+    private void requestQuoteRefresh() {
+        long now = Util.getMillis();
+        if (now - lastQuoteRequestMs < 1000L) return;
+        lastQuoteRequestMs = now;
+        PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+                this.menu.getMarketPos(), GeneralMarketActionPayload.ActionType.REFRESH_SYNC, 0, 0, null, 0L));
+    }
 }
