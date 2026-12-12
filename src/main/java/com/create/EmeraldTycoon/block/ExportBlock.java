@@ -11,7 +11,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -94,6 +96,47 @@ public class ExportBlock extends BaseEntityBlock {
                 );
             }
         }
+    }
+
+    /** Right-click with an item: add it, then cycle its amount 1, 8, 16, 32, 64, removed. */
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
+                                              InteractionHand hand, BlockHitResult hitResult) {
+        if (stack.isEmpty()) {
+            return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        }
+        if (player instanceof ServerPlayer serverPlayer && level.getBlockEntity(pos) instanceof ExportBlockEntity exportBE) {
+            serverPlayer.displayClientMessage(Component.literal(cycleFilter(exportBE, stack)), true);
+        }
+        return ItemInteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    private static String cycleFilter(ExportBlockEntity exportBE, ItemStack held) {
+        String name = held.getItem().getDescription().getString();
+        int empty = -1;
+        for (int slot = 0; slot < ExportBlockEntity.FILTER_SLOTS; slot++) {
+            ItemStack filter = exportBE.getFilterItem(slot);
+            if (filter.isEmpty()) {
+                if (empty < 0) empty = slot;
+                continue;
+            }
+            if (!filter.is(held.getItem())) continue;
+
+            int amount = exportBE.getFilterAmount(slot);
+            if (amount >= Math.min(ExportBlockEntity.MAX_EXPORT_AMOUNT, filter.getMaxStackSize())) {
+                exportBE.setFilterItem(slot, ItemStack.EMPTY);
+                return "Export filter removed: " + name;
+            }
+            int next = amount < 8 ? 8 : amount * 2;
+            exportBE.setFilterAmount(slot, Math.min(next, filter.getMaxStackSize()));
+            return "Export " + name + ": " + exportBE.getFilterAmount(slot) + " per second";
+        }
+        if (empty < 0) {
+            return "All export filter slots are full.";
+        }
+        exportBE.setFilterItem(empty, held);
+        exportBE.setFilterAmount(empty, 1);
+        return "Export " + name + ": 1 per second";
     }
 
     @Override

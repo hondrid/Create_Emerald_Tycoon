@@ -139,11 +139,26 @@ public final class MarketPricingEngine {
             MarketCategory.BiomeMultipliers biomeMults,
             Map<VillagerProfession, Integer> census
     ) {
+        return calculateInputTotalFragments(economy, stack, 1, biomeMults, census);
+    }
+
+    /** What the village pays for {@code qty} units, each priced at the stock it is added to. */
+    public static long calculateInputTotalFragments(
+            VillageEconomy economy,
+            ItemStack stack,
+            int qty,
+            MarketCategory.BiomeMultipliers biomeMults,
+            Map<VillagerProfession, Integer> census
+    ) {
         PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         int stock = economy.getItemStock(id);
-        double unitValue = computeRawUnitValue(economy, entry, id, stock, biomeMults, census);
-        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+        long total = 0L;
+        for (int i = 0; i < qty; i++) {
+            double unitValue = computeRawUnitValue(economy, entry, id, stock + i, biomeMults, census);
+            total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+        }
+        return total;
     }
 
     public static long calculateExportPriceFragments(
@@ -152,11 +167,26 @@ public final class MarketPricingEngine {
             MarketCategory.BiomeMultipliers biomeMults,
             Map<VillagerProfession, Integer> census
     ) {
+        return calculateExportTotalFragments(economy, stack, 1, biomeMults, census);
+    }
+
+    /** Cost of {@code qty} units, each priced at the stock left behind, so selling straight back never profits. */
+    public static long calculateExportTotalFragments(
+            VillageEconomy economy,
+            ItemStack stack,
+            int qty,
+            MarketCategory.BiomeMultipliers biomeMults,
+            Map<VillagerProfession, Integer> census
+    ) {
         PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         int stock = economy.getItemStock(id);
-        double unitValue = computeRawUnitValue(economy, entry, id, stock, biomeMults, census);
-        return Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
+        long total = 0L;
+        for (int i = 0; i < qty; i++) {
+            double unitValue = computeRawUnitValue(economy, entry, id, Math.max(0, stock - i - 1), biomeMults, census);
+            total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
+        }
+        return total;
     }
 
     private static double computeRawUnitValue(

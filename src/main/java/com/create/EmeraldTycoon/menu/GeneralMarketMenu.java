@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.menu;
 
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
+import com.create.EmeraldTycoon.economy.CurrencyMath;
 import com.create.EmeraldTycoon.economy.EmeraldDenomination;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
@@ -441,7 +442,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         	}
         }
 
-        if (slotId >= TOTAL_MARKET_SLOTS && slotId < this.slots.size()) {
+        if (activeTab == TAB_MARKET && slotId >= TOTAL_MARKET_SLOTS && slotId < this.slots.size()) {
             if (player.level().isClientSide) {
                 return;
             }
@@ -499,19 +500,27 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             return;
         }
 
-        long cached = this.sellingUnitPrices.getOrDefault(viewportSlot, 0L);
-        long unitPrice = Math.max(1L, cached > 0L ? cached : freshExportPrice(level, economy, item));
         long playerFragments = countPlayerEmeraldFragments(player);
+        ItemStack priced = new ItemStack(item);
+        MarketCategory.BiomeMultipliers biome = BiomePriceManager.resolve(level.getBiome(marketPos));
+        Map<VillagerProfession, Integer> census = VillageMarketUpdater.scanVillageCensus(level, marketPos);
 
-        int maxAffordable = (int) Math.min(requestedQty, Math.min(availableStock, playerFragments / unitPrice));
+        int maxAffordable = 0;
+        long totalCost = 0L;
+        while (maxAffordable < Math.min(requestedQty, availableStock)) {
+            long next = MarketPricingEngine.calculateExportTotalFragments(economy, priced, maxAffordable + 1, biome, census);
+            if (next > playerFragments) break;
+            totalCost = next;
+            maxAffordable++;
+        }
         if (maxAffordable <= 0) {
+            long unitPrice = MarketPricingEngine.calculateExportPriceFragments(economy, priced, biome, census);
             this.statusMessage = "Need " + formatFragments(unitPrice) + " to buy " + item.getDescription().getString() + ".";
             broadcastChanges();
             syncToPlayer(player, economy, level, this.statusMessage);
             return;
         }
 
-        long totalCost = unitPrice * maxAffordable;
         if (!spendPlayerEmeraldFragments(player, totalCost)) {
             this.statusMessage = "Could not collect enough emeralds.";
             broadcastChanges();
@@ -528,7 +537,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             return;
         }
 
-        economy.addEmeraldFragments(totalCost);
         ItemStack boughtStack = new ItemStack(item, maxAffordable);
         if (!player.getInventory().add(boughtStack)) {
             player.drop(boughtStack, false);
@@ -593,8 +601,13 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             return;
         }
 
-        long unitSellPrice = freshImportPrice(level, economy, item);
-        long payout = unitSellPrice * sellQty;
+        long payout = MarketPricingEngine.calculateInputTotalFragments(
+                economy,
+                new ItemStack(item),
+                sellQty,
+                BiomePriceManager.resolve(level.getBiome(marketPos)),
+                VillageMarketUpdater.scanVillageCensus(level, marketPos)
+        );
 
         stack.shrink(sellQty);
         if (stack.isEmpty()) {
@@ -604,7 +617,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         }
 
         economy.addItemStock(itemId, sellQty);
-        economy.addEmeraldFragments(payout);
         givePlayerEmeraldFragments(player, payout);
 
         if (category == MarketCategory.FOOD) {
@@ -630,87 +642,15 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     }
 
     public static long countPlayerEmeraldFragments(Player player) {
-        long total = 0L;
-        Inventory inv = player.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            ItemStack stack = inv.getItem(i);
-            if (stack.isEmpty()) continue;
-            Item item = stack.getItem();
-
-            total += stack.getCount()*EmeraldDenomination.resolveFragmentValue(item);
-   
-        }
-        return total;
+        return CurrencyMath.countInventoryFragments(player);
     }
 
     private static boolean spendPlayerEmeraldFragments(ServerPlayer player, long costFragments) {
-        long available = countPlayerEmeraldFragments(player);
-        if (available < costFragments) {
-            return false;
-        }
-
-        long remainingToSpend = costFragments;
-        Inventory inv = player.getInventory();
-
-        for (int i = 0; i < inv.getContainerSize() && remainingToSpend >= 9L; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (stack.is(Items.EMERALD) && !stack.isEmpty()) {
-                long canUse = Math.min(stack.getCount(), remainingToSpend / 9L);
-                stack.shrink((int) canUse);
-                remainingToSpend -= canUse * 9L;
-            }
-        }
-
-        for (int i = 0; i < inv.getContainerSize() && remainingToSpend > 0L; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (stack.is(Items.EMERALD_BLOCK) && !stack.isEmpty()) {
-                stack.shrink(1);
-                long change = 81L - remainingToSpend;
-                remainingToSpend = 0L;
-                if (change > 0L) {
-                    givePlayerEmeraldFragments(player, change);
-                }
-            }
-        }
-
-        if (remainingToSpend > 0L) {
-            for (int i = 0; i < inv.getContainerSize() && remainingToSpend > 0L; i++) {
-                ItemStack stack = inv.getItem(i);
-                if (stack.is(Items.EMERALD) && !stack.isEmpty()) {
-                    stack.shrink(1);
-                    long change = 9L - remainingToSpend;
-                    remainingToSpend = 0L;
-                    if (change > 0L) {
-                        givePlayerEmeraldFragments(player, change);
-                    }
-                }
-            }
-        }
-
-        inv.setChanged();
-        return remainingToSpend == 0L;
+        return CurrencyMath.payFromInventory(player, costFragments);
     }
 
     private static void givePlayerEmeraldFragments(ServerPlayer player, long fragments) {
-        if (fragments <= 0L) return;
-        long emeralds = fragments / 9L;
-        long rem = fragments % 9L;
-
-        while (emeralds > 0L) {
-            int give = (int) Math.min(emeralds, Items.EMERALD.getDefaultMaxStackSize());
-            ItemStack emeraldStack = new ItemStack(Items.EMERALD, give);
-            if (!player.getInventory().add(emeraldStack)) {
-                player.drop(emeraldStack, false);
-            }
-            emeralds -= give;
-        }
-
-        if (rem > 0L) {
-            ItemStack fallbackEmerald = new ItemStack(Items.EMERALD, 1);
-            if (!player.getInventory().add(fallbackEmerald)) {
-                player.drop(fallbackEmerald, false);
-            }
-        }
+        CurrencyMath.giveFragmentsToPlayer(player, fragments);
         player.getInventory().setChanged();
     }
 
@@ -982,23 +922,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         }
     }
 
-    private long freshExportPrice(ServerLevel level, VillageEconomy economy, Item item) {
-        return MarketPricingEngine.calculateExportPriceFragments(
-                economy,
-                new ItemStack(item),
-                BiomePriceManager.resolve(level.getBiome(marketPos)),
-                VillageMarketUpdater.scanVillageCensus(level, marketPos)
-        );
-    }
-
-    private long freshImportPrice(ServerLevel level, VillageEconomy economy, Item item) {
-        return MarketPricingEngine.calculateInputPriceFragments(
-                economy,
-                new ItemStack(item),
-                BiomePriceManager.resolve(level.getBiome(marketPos)),
-                VillageMarketUpdater.scanVillageCensus(level, marketPos)
-        );
-    }
     
     public void setPlayerSlotsActive(boolean active) {
         this.playerSlotsActive = active;

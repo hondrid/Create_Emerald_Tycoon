@@ -1,7 +1,9 @@
 package com.create.EmeraldTycoon.registry;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.block.GeneralMarketBlock;
+import com.create.EmeraldTycoon.block.ImportBlock;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -33,20 +35,18 @@ public final class ModBlocks {
                     .sound(SoundType.WOOD))
     );
 
-    // Replace Block::new with your custom InputBlock::new once created
-    public static final DeferredBlock<Block> IMPORT_BLOCK = registerBlockWithItem(
+    public static final DeferredBlock<ImportBlock> IMPORT_BLOCK = registerBlockWithItem(
             "input_block",
-            props -> new Block(props
+            props -> new ImportBlock(props
                     .mapColor(MapColor.METAL)
                     .instrument(NoteBlockInstrument.IRON_XYLOPHONE)
                     .strength(3.0f, 6.0f)
                     .sound(SoundType.METAL))
     );
 
-    // Replace Block::new with your custom ExportBlock::new once created
-    public static final DeferredBlock<Block> EXPORT_BLOCK = registerBlockWithItem(
+    public static final DeferredBlock<ExportBlock> EXPORT_BLOCK = registerBlockWithItem(
             "export_block",
-            props -> new Block(props
+            props -> new ExportBlock(props
                     .mapColor(MapColor.METAL)
                     .instrument(NoteBlockInstrument.IRON_XYLOPHONE)
                     .strength(3.0f, 6.0f)

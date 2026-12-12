@@ -127,9 +127,11 @@ public class ExportBlockEntity extends BlockEntity {
                     continue;
                 }
 
-                long unitCost = MarketPricingEngine.calculateExportPriceFragments(economy, filter, biomeMults, census);
-                long affordableCount = unitCost > 0L ? (economy.getEmeraldFragments() / unitCost) : requestedAmount;
-                int candidateCount = (int) Math.min(Math.min(requestedAmount, availableStock), affordableCount);
+                int candidateCount = Math.min(requestedAmount, availableStock);
+                while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
+                        economy, filter, candidateCount, biomeMults, census) > economy.getEmeraldFragments()) {
+                    candidateCount--;
+                }
                 if (candidateCount <= 0) {
                     continue;
                 }
@@ -141,7 +143,7 @@ public class ExportBlockEntity extends BlockEntity {
                     continue;
                 }
 
-                long totalCost = unitCost * (long) acceptedCount;
+                long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, filter, acceptedCount, biomeMults, census);
                 if (economy.removeEmeraldFragments(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
                     ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
                     VillageEconomySaveData.get(level).markEconomyDirty();
@@ -178,7 +180,7 @@ public class ExportBlockEntity extends BlockEntity {
 
     public void setFilterItem(int slot, ItemStack stack) {
         if (slot < 0 || slot >= FILTER_SLOTS) return;
-        filterItems.set(slot, stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1));
+        filterItems.set(slot, stack.isEmpty() ? ItemStack.EMPTY : new ItemStack(stack.getItem()));
         if (filterAmounts[slot] < MIN_EXPORT_AMOUNT) {
             filterAmounts[slot] = MIN_EXPORT_AMOUNT;
         }

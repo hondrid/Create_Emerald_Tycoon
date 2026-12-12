@@ -7,6 +7,7 @@ import com.create.EmeraldTycoon.economy.MarketPricingEngine;
 import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.VillageNeeds;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -91,7 +92,7 @@ public class ImportBlockEntity extends BlockEntity {
         int remainingQuota = MAX_ITEMS_PER_CYCLE;
         for (int slot = 0; slot < handler.getSlots() && remainingQuota > 0; slot++) {
             ItemStack preview = handler.extractItem(slot, remainingQuota, true);
-            if (preview.isEmpty()) {
+            if (preview.isEmpty() || VillageNeeds.isCurrency(preview)) {
                 continue;
             }
 
@@ -105,8 +106,7 @@ public class ImportBlockEntity extends BlockEntity {
 
             ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(extracted.getItem());
             if (economy != null) {
-                long unitFragments = MarketPricingEngine.calculateInputPriceFragments(economy, extracted, biomeMults, census);
-                long totalFragments = unitFragments * (long) count;
+                long totalFragments = MarketPricingEngine.calculateInputTotalFragments(economy, extracted, count, biomeMults, census);
                 economy.addItemStock(itemId, count);
                 economy.addEmeraldFragments(totalFragments);
                 com.create.EmeraldTycoon.economy.VillageEconomySaveData.get(level).markEconomyDirty();

@@ -177,6 +177,34 @@ public final class CurrencyMath {
     }
 
     /**
+     * Takes exactly {@code cost} fragments, smallest denominations first, and returns change.
+     * Takes nothing and returns false if the player can't afford it.
+     */
+    public static boolean payFromInventory(Player player, long cost) {
+        if (cost <= 0L) return true;
+        if (countInventoryFragments(player) < cost) return false;
+
+        Inventory inv = player.getInventory();
+        List<Denomination> order = Denomination.descending();
+        long collected = 0L;
+        for (int d = order.size() - 1; d >= 0 && collected < cost; d--) {
+            Denomination denom = order.get(d);
+            for (int i = 0; i < inv.getContainerSize() && collected < cost; i++) {
+                ItemStack stack = inv.getItem(i);
+                if (stack.isEmpty() || stack.getItem() != denom.item()) continue;
+                long needed = (cost - collected + denom.fragments() - 1L) / denom.fragments();
+                int taken = (int) Math.min(stack.getCount(), needed);
+                stack.shrink(taken);
+                collected += denom.fragments() * taken;
+            }
+        }
+
+        giveFragmentsToPlayer(player, collected - cost);
+        inv.setChanged();
+        return true;
+    }
+
+    /**
      * Formats fragments cleanly, e.g., "14.555..." or "12 em + 4/9".
      */
     public static String formatEmeralds(long fragments) {
