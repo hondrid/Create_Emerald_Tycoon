@@ -37,6 +37,12 @@ public final class ModNetworking {
                 );
         
         registrar.playToServer(
+                ExportAmountPayload.TYPE,
+                ExportAmountPayload.STREAM_CODEC,
+                ExportAmountPayload::handleServer
+        );
+
+        registrar.playToServer(
         		OpenDenominationsPayload.TYPE,
         		OpenDenominationsPayload.STREAM_CODEC,
                 OpenDenominationsPayload::handleOnServer

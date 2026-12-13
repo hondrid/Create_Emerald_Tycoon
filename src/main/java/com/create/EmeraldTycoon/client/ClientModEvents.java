@@ -32,6 +32,8 @@ public final class ClientModEvents {
                 (MenuType<DenominationsMenu>) ModMenuTypes.DENOMINATIONS_MENU.get(),
                 (DenominationsMenu menu, Inventory inv, Component title) -> new DenominationsScreen(menu, inv, title)
         );
+        event.register(ModMenuTypes.INPUT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.InputBlockScreen::new);
+        event.register(ModMenuTypes.EXPORT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.ExportBlockScreen::new);
     }
 }
 

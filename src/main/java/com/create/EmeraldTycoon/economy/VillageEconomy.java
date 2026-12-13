@@ -69,6 +69,7 @@ public class VillageEconomy {
     
     private Map<ResourceLocation, Integer> needTargets = Map.of();
     private long needsTick = -1L;
+    private long censusTick = -1L;
 
     public VillageEconomy(UUID villageId, int currentDay) {
         this.villageId = villageId;
@@ -261,6 +262,14 @@ public class VillageEconomy {
 
     public Map<ResourceLocation, Integer> getNeedTargets() {
         return needTargets;
+    }
+
+    public long getCensusTick() {
+        return censusTick;
+    }
+
+    public void setCensusTick(long censusTick) {
+        this.censusTick = censusTick;
     }
 
     public long getNeedsTick() {

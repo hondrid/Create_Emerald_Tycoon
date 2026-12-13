@@ -29,6 +29,9 @@ public class EmeraldTycoonMain {
         ModBlocks.register(modEventBus);
         ModBlockEntities.register(modEventBus);
         ModMenuTypes.register(modEventBus);
+        modEventBus.addListener((net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent event) ->
+                event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                        ModBlockEntities.IMPORT_BLOCK.get(), (input, side) -> input.getCoins()));
 
         // 3. Populate creative tabs
         modEventBus.addListener(this::addCreativeTabContents);

@@ -9,7 +9,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.monster.Pillager;
@@ -35,63 +37,91 @@ import java.util.UUID;
 public final class VillageMarketUpdater {
     private VillageMarketUpdater() {}
 
+    private static final long CENSUS_REFRESH_TICKS = 400L;
+
     /**
-     * Runs lazy daily catch-up if needed.
-     * Returns {@code true} if the village remains active, or {@code false} if it had zero
-     * villagers and was deleted.
-     
+     * Keeps village stats current: recounts villagers and beds at most every 20 s and runs the daily
+     * catch-up when the day changes. Returns {@code false} if the village died out and was deleted.
+     */
     public static boolean runLazyUpdateIfNeeded(ServerLevel level, BlockPos marketPos, VillageEconomy economy) {
         int currentDay = (int) (level.getDayTime() / 24000L);
-        int lastDay = economy.getLastUpdatedDay();
-
-        int elapsedDays = currentDay - lastDay;
-        if (elapsedDays <= 0 && economy.getVillagerCount() > 0) {
+        int elapsedDays = currentDay - economy.getLastUpdatedDay();
+        long now = level.getGameTime();
+        boolean stale = economy.getCensusTick() < 0L || now - economy.getCensusTick() >= CENSUS_REFRESH_TICKS;
+        if (elapsedDays == 0 && !stale) {
             return true;
         }
+        // A half-loaded village looks empty, so wait until every villager can be seen
+        if (!isCensusAreaLoaded(level, marketPos)) {
+            return true;
+        }
+        economy.setCensusTick(now);
 
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
-        int totalVillagers = census.values().stream().mapToInt(Integer::intValue).sum();
-
-        if (totalVillagers <= 0) {
-            saveData.deleteVillage(economy.getVillageId());
-            return false;
-        }
-
-        int bedCount = scanBedCount(level, marketPos);
-        economy.setVillagerCount(totalVillagers);
-        economy.setBedCount(bedCount);
-
-        int maxCatchup = EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get();
-        int simulatedDays = Math.min(Math.max(1, elapsedDays), maxCatchup);
-
-        Holder<Biome> biome = level.getBiome(marketPos);
-        MarketCategory.BiomeMultipliers biomeMults = MarketCategory.BiomeMultipliers.fromBiome(biome);
-
-        for (int d = 0; d < simulatedDays; d++) {
-            simulateSingleDay(economy, census, totalVillagers, biomeMults);
-        }
-
-        refreshComfortAndMood(level, economy);
-        VillageEconomy.MoodState newMood = economy.getMoodState();
-
-        if (newMood == VillageEconomy.MoodState.VIOLENT_RIOT && elapsedDays > 0) {
-            applyViolentRiotEffects(level, marketPos, totalVillagers);
-            Map<VillagerProfession, Integer> postRiotCensus = scanVillageCensus(level, marketPos);
-            int remainingVillagers = postRiotCensus.values().stream().mapToInt(Integer::intValue).sum();
-            if (remainingVillagers <= 0) {
+        int villagers = census.values().stream().mapToInt(Integer::intValue).sum();
+        if (villagers == 0) {
+            if (hasAnyVillager(level, marketPos)) {
+                return true; // only babies left, keep the old numbers
+            }
+            // Only a village that had people can die out; a new empty one is left alone
+            if (economy.getVillagerCount() > 0) {
                 saveData.deleteVillage(economy.getVillageId());
                 return false;
             }
-            economy.setVillagerCount(remainingVillagers);
-            refreshComfortAndMood(level, economy);
         }
 
-        economy.setLastUpdatedDay(currentDay);
-        EconomyDatabaseManager.syncVillageToDatabase(economy);
+        // The first count is the starting point: no catch-up and no riot damage for unseen days
+        boolean firstCensus = economy.getVillagerCount() == 0 && villagers > 0;
+        economy.setVillagerCount(villagers);
+        economy.setBedCount(scanBedCount(level, marketPos));
+        VillageNeeds.refreshIfStale(level, marketPos, economy);
+
+        if (elapsedDays != 0 || firstCensus) {
+            boolean dayPassed = elapsedDays > 0 && !firstCensus;
+            if (dayPassed) {
+                MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(marketPos));
+                int days = Math.min(elapsedDays, EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get());
+                for (int d = 0; d < days; d++) {
+                    simulateSingleDay(economy, census, villagers, biomeMults);
+                }
+            }
+            economy.setLastUpdatedDay(currentDay);
+
+            VillageEconomy.MoodState mood = refreshComfortAndMood(level, economy);
+            if (dayPassed && mood == VillageEconomy.MoodState.VIOLENT_RIOT
+                    && EmeraldTycoonConfig.VIOLENT_RIOT_EFFECTS.get()) {
+                applyViolentRiotEffects(level, marketPos, villagers);
+                int remaining = scanVillageCensus(level, marketPos).values().stream().mapToInt(Integer::intValue).sum();
+                if (remaining == 0 && !hasAnyVillager(level, marketPos)) {
+                    saveData.deleteVillage(economy.getVillageId());
+                    return false;
+                }
+                economy.setVillagerCount(remaining);
+                refreshComfortAndMood(level, economy);
+            }
+        }
+
         saveData.markEconomyDirty();
         return true;
-    }*/
+    }
+
+    private static boolean isCensusAreaLoaded(ServerLevel level, BlockPos center) {
+        int radius = (int) Math.ceil(EmeraldTycoonConfig.CENSUS_RADIUS.get());
+        for (int x = (center.getX() - radius) >> 4; x <= (center.getX() + radius) >> 4; x++) {
+            for (int z = (center.getZ() - radius) >> 4; z <= (center.getZ() + radius) >> 4; z++) {
+                if (!level.areEntitiesLoaded(ChunkPos.asLong(x, z))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasAnyVillager(ServerLevel level, BlockPos center) {
+        AABB box = new AABB(center).inflate(EmeraldTycoonConfig.CENSUS_RADIUS.get());
+        return !level.getEntitiesOfClass(Villager.class, box, Villager::isAlive).isEmpty();
+    }
 
     /**
      * Recomputes comfort multiplier and mood state from current food stock, total stock,
@@ -157,21 +187,10 @@ public final class VillageMarketUpdater {
     }
 
     public static int scanBedCount(ServerLevel level, BlockPos center) {
+        // Each bed registers one HOME point of interest
         int radius = (int) Math.ceil(EmeraldTycoonConfig.CENSUS_RADIUS.get());
-        int verticalRadius = Math.min(24, Math.max(8, radius / 2));
-        int beds = 0;
-
-        for (BlockPos pos : BlockPos.betweenClosed(
-                center.offset(-radius, -verticalRadius, -radius),
-                center.offset(radius, verticalRadius, radius)
-        )) {
-            if (!level.isLoaded(pos)) continue;
-            if (level.getBlockState(pos).is(BlockTags.BEDS)) {
-                beds++;
-            }
-        }
-
-        return (beds + 1) / 2;
+        return (int) level.getPoiManager().getCountInRange(
+                type -> type.is(PoiTypes.HOME), center, radius, PoiManager.Occupancy.ANY);
     }
 
     private static void simulateSingleDay(

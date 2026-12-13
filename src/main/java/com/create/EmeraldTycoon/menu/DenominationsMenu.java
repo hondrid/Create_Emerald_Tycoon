@@ -23,6 +23,8 @@ public class DenominationsMenu extends AbstractContainerMenu {
     private final BlockPos blockPos;
     private long syncedFragments;
     private boolean linkedToVillage;
+    private final Player viewer;
+    private boolean balanceSent = false;
 
     public DenominationsMenu(int containerId, Inventory playerInventory, FriendlyByteBuf extraData) {
         this(
@@ -41,14 +43,20 @@ public class DenominationsMenu extends AbstractContainerMenu {
         this.blockPos = blockPos != null ? blockPos.immutable() : BlockPos.ZERO;
 
 
-        if (playerInventory.player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel) {
+        this.viewer = playerInventory.player;
+    }
+
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (!balanceSent && viewer instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel) {
+            balanceSent = true;
             @Nullable EmeraldBankTarget target = EmeraldBankTarget.resolve(serverLevel, this.blockPos);
             if (target != null) {
                 syncBalanceToPlayer(serverPlayer, target.getFragments(), target.isLinkedToVillage());
             }
         }
     }
-
 
     public BlockPos getBlockPos() {
         return blockPos;

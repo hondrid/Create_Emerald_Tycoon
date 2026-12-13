@@ -92,6 +92,13 @@ public class GeneralMarketBlockEntity extends BlockEntity {
             return null;
         }
 
+        if (!VillageMarketUpdater.runLazyUpdateIfNeeded(level, this.worldPosition, economy)) {
+            this.villageId = null;
+            this.linkedBellPos = null;
+            setChanged();
+            return null;
+        }
+
         EconomyDatabaseManager.syncVillageToDatabase(economy);
         return economy;
     }

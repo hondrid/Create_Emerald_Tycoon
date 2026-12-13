@@ -42,6 +42,10 @@ public record BalanceSyncPayload(
                     menu.updateClientBalance(payload.emeraldFragments, payload.linkedToVillage);
                 }
             }
+            if (context.player() != null && context.player().containerMenu instanceof com.create.EmeraldTycoon.menu.ExportBlockMenu export
+                    && export.getBlockPos().equals(payload.targetPos)) {
+                export.setBankFragments(payload.emeraldFragments);
+            }
         });
     }
 }

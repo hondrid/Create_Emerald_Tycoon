@@ -826,7 +826,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     @Override
     protected void containerTick() {
         super.containerTick();
-        if (this.activeTab == Tab.TRADES && ++this.tradesRefreshTicks >= 20) {
+        if ((this.activeTab == Tab.TRADES || this.activeTab == Tab.STATS) && ++this.tradesRefreshTicks >= 20) {
             this.tradesRefreshTicks = 0;
             PacketDistributor.sendToServer(new GeneralMarketActionPayload(
             		menu.getMarketPos(),

@@ -620,18 +620,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         givePlayerEmeraldFragments(player, payout);
 
         if (category == MarketCategory.FOOD) {
-            int totalFood = VillageMarketUpdater.countStoredUnitsForCategory(economy, MarketCategory.FOOD);
-            int totalStock = VillageMarketUpdater.countAllStoredUnits(economy);
-            float updatedComfort = MarketPricingEngine.calculateComfortMultiplier(
-                    totalFood, totalStock, economy.getVillagerCount(), economy.getBedCount()
-            );
-            economy.setComfortMultiplier(updatedComfort);
-
-            long seed = economy.getVillageId().getMostSignificantBits() ^ level.getDayTime();
-            VillageEconomy.MoodState nextMood = MarketPricingEngine.determineMoodState(
-                    updatedComfort, economy.getVillagerCount(), economy.getBedCount(), seed
-            );
-            economy.setMoodState(nextMood);
+            VillageMarketUpdater.refreshComfortAndMood(level, economy);
         }
 
         marketBE.setChanged();
@@ -702,9 +691,9 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 			String status
 	) {
 		this.statusMessage = status;
-		float foodDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.FOOD) : 1.0f;
-		float resDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.RESOURCES) : 1.0f;
-		float goodsDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.GOODS) : 1.0f;
+		float foodDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.FOOD, census, biomeMults) : 1.0f;
+		float resDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.RESOURCES, census, biomeMults) : 1.0f;
+		float goodsDem = economy != null ? MarketPricingEngine.getDailyCategoryDemandMultiplier(economy, MarketCategory.GOODS, census, biomeMults) : 1.0f;
 	
 		long sellScrollState = GeneralMarketSyncPayload.packScroll(this.sellRowOffset, this.sellTotalRows);
 		long buyScrollState = GeneralMarketSyncPayload.packScroll(this.buyRowOffset, this.buyTotalRows);

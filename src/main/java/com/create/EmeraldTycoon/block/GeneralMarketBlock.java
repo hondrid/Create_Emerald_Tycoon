@@ -73,11 +73,15 @@ public class GeneralMarketBlock extends BaseEntityBlock {
             if (placer instanceof ServerPlayer player) {
                 if (linked != null) {
                 	
-                	VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
+                	VillageEconomy created = VillageEconomySaveData.get(serverLevel).getEconomy(marketBE.getVillageId());
+                	if(created != null)
+                	{
+                		seedStarterStockIfEmpty(created);
+                	}
                 	
+                	VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
                 	if(economy != null)
                 	{
-                		seedStarterStockIfEmpty(economy);
                 		EconomyDatabaseManager.syncVillageToDatabase(economy);
                 	}
                 	

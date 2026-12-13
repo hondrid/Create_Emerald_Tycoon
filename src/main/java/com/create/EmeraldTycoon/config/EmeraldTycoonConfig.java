@@ -52,6 +52,10 @@ public final class EmeraldTycoonConfig
     
     
     
+    public static final ModConfigSpec.BooleanValue VIOLENT_RIOT_EFFECTS = BUILDER
+            .comment("If true, violent riots turn villagers into pillagers and spawn raiders. This cannot be undone.")
+            .define("violentRiotEffects", false);
+
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();
 

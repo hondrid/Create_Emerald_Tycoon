@@ -4,10 +4,10 @@ import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
-import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.VillageNeeds;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -102,7 +102,10 @@ public class ExportBlockEntity extends BlockEntity {
         }
 
         VillageEconomy economy = MarketLinkHelper.resolveLinkedEconomy(level, marketBE);
-        if (economy != null && economy.areExportsBlocked()) {
+        if (economy == null) {
+            return; // paused until there's a village to buy from
+        }
+        if (economy.areExportsBlocked()) {
             // Protesting or violent riots halt all exports for the day
             return;
         }
@@ -121,56 +124,38 @@ public class ExportBlockEntity extends BlockEntity {
             int requestedAmount = Mth.clamp(filterAmounts[slot], MIN_EXPORT_AMOUNT, Math.min(MAX_EXPORT_AMOUNT, filter.getMaxStackSize()));
             ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(filter.getItem());
 
-            if (economy != null) {
-                int availableStock = economy.getItemStock(itemId);
-                if (availableStock <= 0) {
-                    continue;
-                }
+            int availableStock = economy.getItemStock(itemId);
+            if (availableStock <= 0) {
+                continue;
+            }
 
-                int candidateCount = Math.min(requestedAmount, availableStock);
-                while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
-                        economy, filter, candidateCount, biomeMults, census) > economy.getEmeraldFragments()) {
-                    candidateCount--;
-                }
-                if (candidateCount <= 0) {
-                    continue;
-                }
+            int candidateCount = Math.min(requestedAmount, availableStock);
+            while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
+                    economy, filter, candidateCount, biomeMults, census) > economy.getEmeraldFragments()) {
+                candidateCount--;
+            }
+            if (candidateCount <= 0) {
+                continue;
+            }
 
-                ItemStack toInsert = filter.copyWithCount(candidateCount);
-                ItemStack remainder = ItemHandlerHelper.insertItemStacked(targetHandler, toInsert, true);
-                int acceptedCount = candidateCount - remainder.getCount();
-                if (acceptedCount <= 0) {
-                    continue;
-                }
+            ItemStack toInsert = filter.copyWithCount(candidateCount);
+            ItemStack remainder = ItemHandlerHelper.insertItemStacked(targetHandler, toInsert, true);
+            int acceptedCount = candidateCount - remainder.getCount();
+            if (acceptedCount <= 0) {
+                continue;
+            }
 
-                long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, filter, acceptedCount, biomeMults, census);
-                if (economy.removeEmeraldFragments(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
-                    ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
-                    VillageEconomySaveData.get(level).markEconomyDirty();
-                }
-            } else {
-                // Standalone fallback mode when out of range of a General Market
-                MarketCategory category = MarketCategory.classify(filter);
-                long unitCost = PriceCatalog.resolve(filter).base();
-                long affordableCount = unitCost > 0L ? (localFallbackFragments / unitCost) : requestedAmount;
-                int candidateCount = (int) Math.min(requestedAmount, affordableCount);
-                if (candidateCount <= 0) {
-                    continue;
-                }
-
-                ItemStack toInsert = filter.copyWithCount(candidateCount);
-                ItemStack remainder = ItemHandlerHelper.insertItemStacked(targetHandler, toInsert, true);
-                int acceptedCount = candidateCount - remainder.getCount();
-                if (acceptedCount <= 0) {
-                    continue;
-                }
-
-                long totalCost = unitCost * (long) acceptedCount;
-                if (removeLocalFallbackFragments(totalCost)) {
-                    ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
-                }
+            long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, filter, acceptedCount, biomeMults, census);
+            if (economy.removeEmeraldFragments(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
+                ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
+                VillageEconomySaveData.get(level).markEconomyDirty();
             }
         }
+    }
+
+    public boolean isLinked(ServerLevel level) {
+        return MarketLinkHelper.resolveLinkedEconomy(level,
+                MarketLinkHelper.resolveMarket(level, linkedMarketPos, worldPosition)) != null;
     }
 
     public ItemStack getFilterItem(int slot) {
@@ -180,10 +165,8 @@ public class ExportBlockEntity extends BlockEntity {
 
     public void setFilterItem(int slot, ItemStack stack) {
         if (slot < 0 || slot >= FILTER_SLOTS) return;
-        filterItems.set(slot, stack.isEmpty() ? ItemStack.EMPTY : new ItemStack(stack.getItem()));
-        if (filterAmounts[slot] < MIN_EXPORT_AMOUNT) {
-            filterAmounts[slot] = MIN_EXPORT_AMOUNT;
-        }
+        filterItems.set(slot, stack.isEmpty() || VillageNeeds.isCurrency(stack) ? ItemStack.EMPTY : new ItemStack(stack.getItem()));
+        filterAmounts[slot] = MIN_EXPORT_AMOUNT; // a new filter starts at 1
         setChanged();
     }
 

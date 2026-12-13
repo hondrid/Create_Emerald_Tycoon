@@ -2,7 +2,7 @@ package com.create.EmeraldTycoon.block;
 
 import com.create.EmeraldTycoon.block.entity.ImportBlockEntity;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
-import com.create.EmeraldTycoon.economy.CurrencyMath;
+import com.create.EmeraldTycoon.menu.InputBlockMenu;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.ChatFormatting;
@@ -11,7 +11,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -89,7 +91,7 @@ public class ImportBlock extends BaseEntityBlock {
             if (!linked && placer instanceof ServerPlayer player) {
                 int range = EmeraldTycoonConfig.MARKET_LINK_RADIUS.get();
                 player.displayClientMessage(
-                        Component.literal("Warning: Input Block is out of range of any General Market (" + range + " blocks). Operating with local emerald buffer.")
+                        Component.literal("Warning: Input Block is out of range of any General Market (" + range + " blocks). It stays paused until one is in range.")
                                 .withStyle(ChatFormatting.YELLOW),
                         true
                 );
@@ -99,29 +101,25 @@ public class ImportBlock extends BaseEntityBlock {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hitResult) {
-        if (level instanceof ServerLevel serverLevel && level.getBlockEntity(pos) instanceof ImportBlockEntity inputBE) {
-            boolean linked = inputBE.refreshMarketLink(serverLevel);
-            long availableFragments = inputBE.getAvailableFragments(serverLevel);
-            if (player instanceof ServerPlayer serverPlayer) {
-                if (!linked) {
-                    int range = EmeraldTycoonConfig.MARKET_LINK_RADIUS.get();
-                    serverPlayer.displayClientMessage(
-                            Component.literal("Input Block [Standalone - Out of Market Range (" + range + "m)] | Local Balance: "
-                                    + CurrencyMath.formatEmeralds(availableFragments))
-                                    .withStyle(ChatFormatting.GOLD),
-                            true
-                    );
-                } else {
-                    serverPlayer.displayClientMessage(
-                            Component.literal("Input Block [Linked] | Village Bank: "
-                                    + CurrencyMath.formatEmeralds(availableFragments))
-                                    .withStyle(ChatFormatting.GREEN),
-                            true
-                    );
-                }
-            }
+        if (player instanceof ServerPlayer serverPlayer && level.getBlockEntity(pos) instanceof ImportBlockEntity) {
+            BlockPos at = pos.immutable();
+            serverPlayer.openMenu(
+                    new SimpleMenuProvider(
+                            (id, inventory, p) -> new InputBlockMenu(id, inventory, at),
+                            Component.translatable("block.emeraldtycoon.input_block")),
+                    buf -> buf.writeBlockPos(at));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!state.is(newState.getBlock()) && level.getBlockEntity(pos) instanceof ImportBlockEntity input) {
+            for (int i = 0; i < input.getCoins().getSlots(); i++) {
+                Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), input.getCoins().getStackInSlot(i).copy());
+            }
+        }
+        super.onRemove(state, level, pos, newState, movedByPiston);
     }
 
     @Nullable

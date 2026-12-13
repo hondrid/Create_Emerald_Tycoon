@@ -2,6 +2,8 @@ package com.create.EmeraldTycoon.registry;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
+import com.create.EmeraldTycoon.menu.ExportBlockMenu;
+import com.create.EmeraldTycoon.menu.InputBlockMenu;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 
 import net.minecraft.core.registries.Registries;
@@ -22,6 +24,14 @@ public final class ModMenuTypes {
     public static final DeferredHolder<MenuType<?>, MenuType<GeneralMarketMenu>> GENERAL_MARKET_MENU =
             MENU_TYPES.register("general_market_menu",
                     () -> IMenuTypeExtension.create(GeneralMarketMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<InputBlockMenu>> INPUT_BLOCK_MENU =
+            MENU_TYPES.register("input_block_menu",
+                    () -> IMenuTypeExtension.create(InputBlockMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<ExportBlockMenu>> EXPORT_BLOCK_MENU =
+            MENU_TYPES.register("export_block_menu",
+                    () -> IMenuTypeExtension.create(ExportBlockMenu::new));
 
     private ModMenuTypes() {}
 

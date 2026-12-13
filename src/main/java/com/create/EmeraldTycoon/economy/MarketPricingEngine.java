@@ -16,6 +16,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Rarity;
 import net.neoforged.neoforge.common.Tags;
 
+import javax.annotation.Nullable;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -218,21 +220,26 @@ public final class MarketPricingEngine {
             scarcityMult = Mth.lerp(excess, 1.0f, oversupplyFloorMult);
         }
 
-        float professionMult = computeProfessionDemandModifier(category, census, villagers);
-        float biomeMult = biomeMults.forCategory(category);
-        float comfortMult = economy.getComfortMultiplier();
-        float moodMult = economy.getMoodState().priceMultiplier();
-
-        double raw = baseFragments * scarcityMult * professionMult * biomeMult * comfortMult * moodMult;
+        double raw = baseFragments * scarcityMult
+                * getDailyCategoryDemandMultiplier(economy, category, census, biomeMults);
         if (!wanted) {
             raw *= EmeraldTycoonConfig.UNWANTED_ITEM_MULTIPLIER.get();
         }
         return entry.clamp(raw);
     }
     
-	public static float getDailyCategoryDemandMultiplier(VillageEconomy economy, MarketCategory food) 
-	{
-		// TODO Auto-generated method stub
-		return 1;
-	}
+    /** Village-wide price factor for a category: professions, biome, comfort and mood. */
+    public static float getDailyCategoryDemandMultiplier(
+            VillageEconomy economy,
+            MarketCategory category,
+            Map<VillagerProfession, Integer> census,
+            @Nullable MarketCategory.BiomeMultipliers biomeMults
+    ) {
+        int villagers = Math.max(1, economy.getVillagerCount());
+        float biomeMult = biomeMults != null ? biomeMults.forCategory(category) : 1.0f;
+        return computeProfessionDemandModifier(category, census, villagers)
+                * biomeMult
+                * economy.getComfortMultiplier()
+                * economy.getMoodState().priceMultiplier();
+    }
 }

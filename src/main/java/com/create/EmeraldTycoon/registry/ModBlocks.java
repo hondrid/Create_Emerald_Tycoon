@@ -36,7 +36,7 @@ public final class ModBlocks {
     );
 
     public static final DeferredBlock<ImportBlock> IMPORT_BLOCK = registerBlockWithItem(
-            "input_block",
+            "import_block",
             props -> new ImportBlock(props
                     .mapColor(MapColor.METAL)
                     .instrument(NoteBlockInstrument.IRON_XYLOPHONE)
