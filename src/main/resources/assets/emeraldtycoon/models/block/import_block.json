@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "emeraldtycoon:block/import_block_front",
+    "north": "emeraldtycoon:block/import_block_front",
+    "south": "emeraldtycoon:block/import_block_back",
+    "east": "emeraldtycoon:block/import_block_side",
+    "west": "emeraldtycoon:block/import_block_side",
+    "up": "emeraldtycoon:block/import_block_top",
+    "down": "emeraldtycoon:block/import_block_bottom"
+  }
+}

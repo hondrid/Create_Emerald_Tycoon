@@ -1,6 +1,12 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/cube",
   "textures": {
-    "all": "minecraft:block/dropper_front"
+    "particle": "emeraldtycoon:block/export_block_front",
+    "north": "emeraldtycoon:block/export_block_front",
+    "south": "emeraldtycoon:block/export_block_back",
+    "east": "emeraldtycoon:block/export_block_side",
+    "west": "emeraldtycoon:block/export_block_side",
+    "up": "emeraldtycoon:block/export_block_top",
+    "down": "emeraldtycoon:block/export_block_bottom"
   }
 }

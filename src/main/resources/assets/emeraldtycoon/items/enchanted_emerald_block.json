@@ -1,3 +1,6 @@
 {
-  "parent": "minecraft:block/emerald_block"
+  "model": {
+    "type": "minecraft:model",
+    "model": "emeraldtycoon:item/enchanted_emerald_block"
+  }
 }

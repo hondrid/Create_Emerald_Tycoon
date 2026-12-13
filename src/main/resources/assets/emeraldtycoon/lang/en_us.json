@@ -5,7 +5,9 @@
   "item.emeraldtycoon.ece_block": "Enchanted Compressed Emerald Block",
 
   "block.emeraldtycoon.general_market": "General Market",
-  "block.emeraldtycoon.input_block": "Market Input Block",
-  "block.emeraldtycoon.export_block": "Market Export Block"
+  "block.emeraldtycoon.import_block": "Market Import Block",
+  "block.emeraldtycoon.export_block": "Market Export Block",
+  
+  "itemGroup.emeraldtycoon": "Create: Emerald Tycoon"
 }
 

@@ -3,6 +3,7 @@ package com.create.EmeraldTycoon.economy;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.npc.Villager;
@@ -80,8 +81,24 @@ public final class VillagerRoster {
                 .thenComparing(VillagerInfo::name));
         return out;
     }
+    
+    public static String ensureNamed(Villager villager) {
+        if (villager.hasCustomName() && villager.getCustomName() != null) {
+            return villager.getCustomName().getString();
+        }
+        String generatedName = VillagerNames.nameFor(villager.getUUID());
+        if (generatedName != null && !generatedName.isBlank()) {
+            villager.setCustomName(Component.literal(generatedName));
+            // Matches vanilla Name Tag behavior (shows nameplate when looking at/near the villager).
+            // Change to true if you want the nameplate visible through walls at all times.
+            villager.setCustomNameVisible(false);
+        }
+        return generatedName;
+    }
 
     private static VillagerInfo describe(Villager villager) {
+    	String name = ensureNamed(villager);
+    	
         VillagerData data = villager.getVillagerData();
         ResourceLocation professionId = BuiltInRegistries.VILLAGER_PROFESSION.getKey(data.getProfession());
 
@@ -103,7 +120,7 @@ public final class VillagerRoster {
 
         return new VillagerInfo(
                 villager.getUUID(),
-                VillagerNames.nameFor(villager.getUUID()),
+                name,
                 professionId,
                 data.getLevel(),
                 villager.getVillagerXp(),
@@ -117,6 +134,7 @@ public final class VillagerRoster {
         if (level.getEntity(id) instanceof Villager villager && villager.isAlive() && !villager.isBaby()) {
             double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
             if (villager.blockPosition().distSqr(center) <= radius * radius) {
+            	ensureNamed(villager);
                 return villager;
             }
         }

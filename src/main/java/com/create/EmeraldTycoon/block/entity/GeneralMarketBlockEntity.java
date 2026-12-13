@@ -29,6 +29,18 @@ public class GeneralMarketBlockEntity extends BlockEntity {
     private BlockPos linkedBellPos;
     private long localFallbackFragments = 0L;
     private int tickCooldown = 0;
+ // Add these fields to GeneralMarketBlockEntity:
+    public int time;
+    public float flip;
+    public float oFlip;
+    public float flipT;
+    public float flipA;
+    public float open;
+    public float oOpen;
+    public float rot;
+    public float oRot;
+    public float tRot;
+    private static final net.minecraft.util.RandomSource BOOK_RANDOM = net.minecraft.util.RandomSource.create();
 
     public GeneralMarketBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.GENERAL_MARKET_BLOCK.get(), pos, state);
@@ -192,4 +204,52 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         setChanged();
         return immutableBell;
     }
+    
+    public static void bookAnimationTick(net.minecraft.world.level.Level level,
+            net.minecraft.core.BlockPos pos,
+            net.minecraft.world.level.block.state.BlockState state,
+            GeneralMarketBlockEntity be) 
+    {
+		be.oOpen = be.open;
+		be.oRot = be.rot;
+		net.minecraft.world.entity.player.Player nearestPlayer =
+		level.getNearestPlayer((double) pos.getX() + 0.5D, (double) pos.getY() + 0.5D, (double) pos.getZ() + 0.5D, 3.0D, false);
+		
+		if (nearestPlayer != null) 
+		{
+			double dx = nearestPlayer.getX() - ((double) pos.getX() + 0.5D);
+			double dz = nearestPlayer.getZ() - ((double) pos.getZ() + 0.5D);
+			be.tRot = (float) net.minecraft.util.Mth.atan2(dz, dx);
+			be.open += 0.1F;
+			if (be.open < 0.5F || BOOK_RANDOM.nextInt(40) == 0) 
+			{
+				float prevFlipT = be.flipT;
+				do 
+				{
+					be.flipT += (float) (BOOK_RANDOM.nextInt(4) - BOOK_RANDOM.nextInt(4));
+				} while (prevFlipT == be.flipT);
+			}
+		} else {
+			be.tRot += 0.02F;
+			be.open -= 0.1F;
+		}
+		
+		while (be.rot >= (float) Math.PI) be.rot -= ((float) Math.PI * 2F);
+		while (be.rot < -(float) Math.PI) be.rot += ((float) Math.PI * 2F);
+		while (be.tRot >= (float) Math.PI) be.tRot -= ((float) Math.PI * 2F);
+		while (be.tRot < -(float) Math.PI) be.tRot += ((float) Math.PI * 2F);
+		
+		float deltaRot = be.tRot - be.rot;
+		while (deltaRot >= (float) Math.PI) deltaRot -= ((float) Math.PI * 2F);
+		while (deltaRot < -(float) Math.PI) deltaRot += ((float) Math.PI * 2F);
+		
+		be.rot += deltaRot * 0.4F;
+		be.open = net.minecraft.util.Mth.clamp(be.open, 0.0F, 1.0F);
+		++be.time;
+		be.oFlip = be.flip;
+		float flipDelta = (be.flipT - be.flip) * 0.4F;
+		flipDelta = net.minecraft.util.Mth.clamp(flipDelta, -0.2F, 0.2F);
+		be.flipA += (flipDelta - be.flipA) * 0.9F;
+		be.flip += be.flipA;
+	}
 }

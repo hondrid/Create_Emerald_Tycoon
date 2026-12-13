@@ -3,7 +3,9 @@ package com.create.EmeraldTycoon.client;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.create.EmeraldTycoon.registry.ModMenuTypes;
+import com.create.EmeraldTycoon.client.renderer.GeneralMarketBlockEntityRenderer;
 import com.create.EmeraldTycoon.client.screen.DenominationsScreen;
 import com.create.EmeraldTycoon.client.screen.GeneralMarketScreen;
 import net.minecraft.client.gui.screens.MenuScreens;
@@ -13,6 +15,7 @@ import net.minecraft.world.inventory.MenuType;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
 @EventBusSubscriber(modid = EmeraldTycoonMain.MODID, value = Dist.CLIENT)
@@ -34,6 +37,14 @@ public final class ClientModEvents {
         );
         event.register(ModMenuTypes.INPUT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.InputBlockScreen::new);
         event.register(ModMenuTypes.EXPORT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.ExportBlockScreen::new);
+    }
+    
+    @SubscribeEvent
+    public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.GENERAL_MARKET_BLOCK.get(), // match your DeferredHolder name in ModBlockEntities
+                GeneralMarketBlockEntityRenderer::new
+        );
     }
 }
 

@@ -159,7 +159,7 @@ public class GeneralMarketBlock extends BaseEntityBlock {
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
         if (level.isClientSide) {
-            return null;
+        	return createTickerHelper(type, ModBlockEntities.GENERAL_MARKET_BLOCK.get(), GeneralMarketBlockEntity::bookAnimationTick);
         }
         return createTickerHelper(type, ModBlockEntities.GENERAL_MARKET_BLOCK.get(), GeneralMarketBlockEntity::serverTick);
     }

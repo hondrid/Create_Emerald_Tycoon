@@ -1,5 +1,22 @@
 {
   "variants": {
-    "": { "model": "emeraldtycoon:block/general_market" }
+    "facing=north": {
+      "model": "emeraldtycoon:block/general_market"
+    },
+    "facing=east": {
+      "model": "emeraldtycoon:block/general_market",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "emeraldtycoon:block/general_market",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "emeraldtycoon:block/general_market",
+      "y": 270
+    },
+    "": {
+      "model": "emeraldtycoon:block/general_market"
+    }
   }
 }

@@ -35,4 +35,5 @@ public final class VillagerNames {
         int last = (int) Math.floorMod(z >>> 20, (long) LAST.length);
         return FIRST[first] + " " + LAST[last];
     }
+
 }

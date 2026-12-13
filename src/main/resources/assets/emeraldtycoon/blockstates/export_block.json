@@ -1,5 +1,10 @@
 {
-  "variants": {
-    "": { "model": "emeraldtycoon:block/export_block" }
-  }
+  "multipart": [
+    { "when": { "facing": "north" }, "apply": { "model": "emeraldtycoon:block/export_block" } },
+    { "when": { "facing": "east" },  "apply": { "model": "emeraldtycoon:block/export_block", "y": 90 } },
+    { "when": { "facing": "south" }, "apply": { "model": "emeraldtycoon:block/export_block", "y": 180 } },
+    { "when": { "facing": "west" },  "apply": { "model": "emeraldtycoon:block/export_block", "y": 270 } },
+    { "when": { "facing": "up" },    "apply": { "model": "emeraldtycoon:block/export_block", "x": 270 } },
+    { "when": { "facing": "down" },  "apply": { "model": "emeraldtycoon:block/export_block", "x": 90 } }
+  ]
 }
