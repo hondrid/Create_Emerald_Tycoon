@@ -8,6 +8,7 @@ import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
 import com.create.EmeraldTycoon.economy.VillageNeeds;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -26,7 +27,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 
@@ -42,6 +42,7 @@ public class ExportBlockEntity extends BlockEntity {
 
     private final NonNullList<ItemStack> filterItems = NonNullList.withSize(FILTER_SLOTS, ItemStack.EMPTY);
     private final int[] filterAmounts = new int[FILTER_SLOTS];
+    private final CoinInventory coins = new CoinInventory(this::setChanged);
 
     @Nullable
     private BlockPos linkedMarketPos;
@@ -61,6 +62,11 @@ public class ExportBlockEntity extends BlockEntity {
             return;
         }
         blockEntity.tickCooldown = 0;
+        if (blockEntity.localFallbackFragments > 0L && blockEntity.coins.add(blockEntity.localFallbackFragments)) {
+            blockEntity.localFallbackFragments = 0L;
+            blockEntity.setChanged();
+        }
+        blockEntity.coins.condense();
         blockEntity.pushFilteredItemsToAttachedInventory(serverLevel, state);
     }
 
@@ -82,12 +88,7 @@ public class ExportBlockEntity extends BlockEntity {
 
     private void pushFilteredItemsToAttachedInventory(ServerLevel level, BlockState state) {
         Direction facing = state.getValue(ExportBlock.FACING);
-        BlockPos attachedPos = worldPosition.relative(facing);
-        if (!level.isLoaded(attachedPos)) {
-            return;
-        }
-
-        IItemHandler targetHandler = level.getCapability(Capabilities.ItemHandler.BLOCK, attachedPos, facing.getOpposite());
+        IItemHandler targetHandler = MarketLinkHelper.findAttachedInventory(level, worldPosition, facing);
         if (targetHandler == null) {
             return;
         }
@@ -131,7 +132,7 @@ public class ExportBlockEntity extends BlockEntity {
 
             int candidateCount = Math.min(requestedAmount, availableStock);
             while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
-                    economy, filter, candidateCount, biomeMults, census) > economy.getEmeraldFragments()) {
+                    economy, filter, candidateCount, biomeMults, census) > coins.totalFragments()) {
                 candidateCount--;
             }
             if (candidateCount <= 0) {
@@ -146,11 +147,17 @@ public class ExportBlockEntity extends BlockEntity {
             }
 
             long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, filter, acceptedCount, biomeMults, census);
-            if (economy.removeEmeraldFragments(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
+            if (coins.spend(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
+                economy.addEmeraldFragments(totalCost);
                 ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
                 VillageEconomySaveData.get(level).markEconomyDirty();
+                EconomyDatabaseManager.syncVillageToDatabase(economy);
             }
         }
+    }
+
+    public CoinInventory getCoins() {
+        return coins;
     }
 
     public boolean isLinked(ServerLevel level) {
@@ -228,6 +235,7 @@ public class ExportBlockEntity extends BlockEntity {
         }
         tag.putLong("LocalFallbackFragments", localFallbackFragments);
         tag.putIntArray("FilterAmounts", filterAmounts);
+        tag.put("Coins", coins.serializeNBT(registries));
 
         ListTag filterList = new ListTag();
         for (int i = 0; i < FILTER_SLOTS; i++) {
@@ -247,6 +255,9 @@ public class ExportBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         this.linkedMarketPos = NbtUtils.readBlockPos(tag, "LinkedMarketPos").orElse(null);
         this.localFallbackFragments = Math.max(0L, tag.getLong("LocalFallbackFragments"));
+        if (tag.contains("Coins")) {
+            coins.deserializeNBT(registries, tag.getCompound("Coins"));
+        }
 
         Arrays.fill(this.filterAmounts, MIN_EXPORT_AMOUNT);
         int[] loadedAmounts = tag.getIntArray("FilterAmounts");

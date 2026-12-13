@@ -26,12 +26,15 @@ public class EmeraldTycoonMain {
 
         // 2. Register items, blocks/block-items, and block entities in dependency order
         ModItems.register(modEventBus);
-        ModBlocks.register(modEventBus);
+		ModBlocks.register(modEventBus);
         ModBlockEntities.register(modEventBus);
         ModMenuTypes.register(modEventBus);
-        modEventBus.addListener((net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent event) ->
-                event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
-                        ModBlockEntities.IMPORT_BLOCK.get(), (input, side) -> input.getCoins()));
+        modEventBus.addListener((net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent event) -> {
+            event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                ModBlockEntities.IMPORT_BLOCK.get(), (input, side) -> input.getCoins());
+            event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                ModBlockEntities.EXPORT_BLOCK.get(), (export, side) -> export.getCoins());
+        });
 
         // 3. Populate creative tabs
         modEventBus.addListener(this::addCreativeTabContents);

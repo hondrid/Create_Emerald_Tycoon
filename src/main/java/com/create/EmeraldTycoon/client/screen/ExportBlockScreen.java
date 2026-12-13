@@ -26,7 +26,7 @@ public class ExportBlockScreen extends AbstractContainerScreen<ExportBlockMenu> 
     public ExportBlockScreen(ExportBlockMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = 176;
-        this.imageHeight = 200;
+        this.imageHeight = 224;
     }
 
     @Override
@@ -123,13 +123,11 @@ public class ExportBlockScreen extends AbstractContainerScreen<ExportBlockMenu> 
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
         g.drawString(font, title, 8, 5, 0x5CE69A, false);
-        String bank = menu.isLinked()
-                ? "Bank: " + GeneralMarketMenu.formatFragments(menu.getBankFragments())
-                : "No market in range";
-        g.drawString(font, bank, 8, 18, menu.isLinked() ? 0xF0F4F8 : 0xF59E0B, false);
+        String stored = "Stored: " + GeneralMarketMenu.formatFragments(menu.getCoinFragments());
+        g.drawString(font, stored, 8, 18, 0xF0F4F8, false);
         String status = menu.isBlocked() ? "Halted: village riot" : "Amounts are per second";
-        g.drawString(font, status, 8, 99, menu.isBlocked() ? 0xF59E0B : 0x9AA5B1, false);
-        g.drawString(font, playerInventoryTitle, 8, 108, 0x9AA5B1, false);
+        g.drawString(font, menu.isLinked() ? status : "Paused: no market in range", 8, 123, (!menu.isLinked() || menu.isBlocked()) ? 0xF59E0B : 0x9AA5B1, false);
+        g.drawString(font, playerInventoryTitle, 8, 132, 0x9AA5B1, false);
     }
 
     @Override

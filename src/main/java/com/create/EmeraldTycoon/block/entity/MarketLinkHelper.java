@@ -4,8 +4,11 @@ import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.items.IItemHandler;
 
 import javax.annotation.Nullable;
 
@@ -54,5 +57,34 @@ public final class MarketLinkHelper {
             return null;
         }
         return marketBE.syncAndGetEconomy(level);
+    }
+
+    /** Checks the preferred facing neighbor first, then falls back to any touching inventory block. */
+    @Nullable
+    public static IItemHandler findAttachedInventory(ServerLevel level, BlockPos origin, Direction preferredDir) {
+        IItemHandler preferred = getValidInventoryAt(level, origin.relative(preferredDir), preferredDir.getOpposite());
+        if (preferred != null) {
+            return preferred;
+        }
+        for (Direction dir : Direction.values()) {
+            if (dir == preferredDir) continue;
+            IItemHandler handler = getValidInventoryAt(level, origin.relative(dir), dir.getOpposite());
+            if (handler != null) {
+                return handler;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static IItemHandler getValidInventoryAt(ServerLevel level, BlockPos targetPos, Direction accessSide) {
+        if (!level.isLoaded(targetPos)) {
+            return null;
+        }
+        BlockEntity be = level.getBlockEntity(targetPos);
+        if (be instanceof ImportBlockEntity || be instanceof ExportBlockEntity) {
+            return null;
+        }
+        return level.getCapability(Capabilities.ItemHandler.BLOCK, targetPos, accessSide);
     }
 }

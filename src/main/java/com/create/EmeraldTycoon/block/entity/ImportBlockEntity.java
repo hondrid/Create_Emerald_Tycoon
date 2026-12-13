@@ -7,6 +7,7 @@ import com.create.EmeraldTycoon.economy.MarketPricingEngine;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
 import com.create.EmeraldTycoon.economy.VillageNeeds;
+import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -24,7 +25,6 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 
 import javax.annotation.Nullable;
@@ -73,13 +73,7 @@ public class ImportBlockEntity extends BlockEntity {
 
     private void pullAndSellFromAttachedInventory(ServerLevel level, BlockState state) {
         Direction facing = state.getValue(ImportBlock.FACING);
-        BlockPos attachedPos = worldPosition.relative(facing);
-        // Another Input block's inventory holds payouts, never goods
-        if (!level.isLoaded(attachedPos) || level.getBlockEntity(attachedPos) instanceof ImportBlockEntity) {
-            return;
-        }
-
-        IItemHandler handler = level.getCapability(Capabilities.ItemHandler.BLOCK, attachedPos, facing.getOpposite());
+        IItemHandler handler = MarketLinkHelper.findAttachedInventory(level, worldPosition, facing);
         if (handler == null || !refreshMarketLink(level)) {
             return;
         }
@@ -117,6 +111,7 @@ public class ImportBlockEntity extends BlockEntity {
             coins.add(payout);
             soldFood |= MarketCategory.classify(extracted) == MarketCategory.FOOD;
             com.create.EmeraldTycoon.economy.VillageEconomySaveData.get(level).markEconomyDirty();
+            EconomyDatabaseManager.syncVillageToDatabase(economy);
         }
         if (soldFood) {
             VillageMarketUpdater.refreshComfortAndMood(level, economy);

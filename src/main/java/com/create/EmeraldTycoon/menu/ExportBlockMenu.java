@@ -18,11 +18,14 @@ import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
+import com.create.EmeraldTycoon.block.entity.CoinInventory;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.items.SlotItemHandler;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 public class ExportBlockMenu extends AbstractContainerMenu {
     private static final int FILTERS = ExportBlockEntity.FILTER_SLOTS;
+    private static final int COINS = CoinInventory.SLOTS;
     private static final int LINKED = FILTERS;
     private static final int BLOCKED = FILTERS + 1;
 
@@ -44,6 +47,7 @@ public class ExportBlockMenu extends AbstractContainerMenu {
         this.player = inv.player;
         this.blockEntity = !inv.player.level().isClientSide
                 && inv.player.level().getBlockEntity(pos) instanceof ExportBlockEntity be ? be : null;
+        CoinInventory coins = blockEntity != null ? blockEntity.getCoins() : new CoinInventory(() -> {});
 
         // 3x3 grid of ghost slots, each followed on screen by its amount field and arrows
         for (int i = 0; i < FILTERS; i++) {
@@ -60,13 +64,16 @@ public class ExportBlockMenu extends AbstractContainerMenu {
                 }
             });
         }
+        for (int i = 0; i < COINS; i++) {
+            addSlot(new SlotItemHandler(coins, i, 8 + i * 18, 102));
+        }
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(inv, col + row * 9 + 9, 8 + col * 18, 118 + row * 18));
+                addSlot(new Slot(inv, col + row * 9 + 9, 8 + col * 18, 142 + row * 18));
             }
         }
         for (int col = 0; col < 9; col++) {
-            addSlot(new Slot(inv, col, 8 + col * 18, 176));
+            addSlot(new Slot(inv, col, 8 + col * 18, 200));
         }
         addDataSlots(data);
     }
@@ -99,6 +106,16 @@ public class ExportBlockMenu extends AbstractContainerMenu {
         this.bankFragments = fragments;
     }
 
+    /** Total value of the coins stored in the export block's slots. */
+    public long getCoinFragments() {
+        long total = 0L;
+        for (int i = FILTERS; i < FILTERS + COINS; i++) {
+            ItemStack stack = slots.get(i).getItem();
+            total += com.create.EmeraldTycoon.economy.EmeraldDenomination.resolveFragmentValue(stack.getItem()) * stack.getCount();
+        }
+        return total;
+    }
+
     private void setFilter(int slot, ItemStack stack) {
         ItemStack ghost = stack.isEmpty() || VillageNeeds.isCurrency(stack) ? ItemStack.EMPTY : new ItemStack(stack.getItem());
         if (ItemStack.matches(filters.getItem(slot), ghost)) return;
@@ -120,11 +137,28 @@ public class ExportBlockMenu extends AbstractContainerMenu {
         super.clicked(slotId, button, clickType, player);
     }
 
-    /** Shift-click in the inventory adds that item to the first free filter. */
+    /** Shift-click moves currency to coin slots, or adds items to the first free filter. */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
         if (index < FILTERS) return ItemStack.EMPTY;
+        if (index < FILTERS + COINS) {
+            Slot slot = slots.get(index);
+            if (!slot.hasItem()) return ItemStack.EMPTY;
+            ItemStack stack = slot.getItem();
+            ItemStack copy = stack.copy();
+            if (!moveItemStackTo(stack, FILTERS + COINS, slots.size(), true)) return ItemStack.EMPTY;
+            if (stack.isEmpty()) slot.setByPlayer(ItemStack.EMPTY);
+            else slot.setChanged();
+            if (blockEntity != null) blockEntity.setChanged();
+            return copy;
+        }
         ItemStack stack = slots.get(index).getItem();
+        if (!stack.isEmpty() && VillageNeeds.isCurrency(stack)) {
+            if (moveItemStackTo(stack, FILTERS, FILTERS + COINS, false)) {
+                if (blockEntity != null) blockEntity.setChanged();
+            }
+            return ItemStack.EMPTY;
+        }
         int free = -1;
         for (int i = 0; i < FILTERS; i++) {
             if (filters.getItem(i).is(stack.getItem())) return ItemStack.EMPTY;
@@ -149,6 +183,12 @@ public class ExportBlockMenu extends AbstractContainerMenu {
             }
         }
         super.broadcastChanges();
+    }
+
+    @Override
+    public void removed(Player player) {
+        super.removed(player);
+        if (blockEntity != null) blockEntity.setChanged();
     }
 
     @Override

@@ -51,6 +51,19 @@ public class CoinInventory extends ItemStackHandler {
         return true;
     }
 
+    public boolean canSpend(long amount) {
+        return totalFragments() >= amount;
+    }
+
+    /** Deducts value from stored coins and re-condenses remaining change. */
+    public boolean spend(long amount) {
+        if (amount <= 0L) return true;
+        long current = totalFragments();
+        if (current < amount) return false;
+        write(layout(current - amount));
+        return true;
+    }
+
     public void condense() {
         List<ItemStack> target = layout(totalFragments());
         if (target.size() <= SLOTS) write(target);
