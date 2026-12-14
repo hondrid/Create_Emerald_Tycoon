@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import net.minecraft.client.model.BookModel;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -62,8 +63,13 @@ public class GeneralMarketBlockEntityRenderer implements BlockEntityRenderer<Gen
                 openAmount
         );
 
+        // Sample light from the air block above the pedestal so partial-block occlusion doesn't force packedLight to 0
+        int effectiveLight = be.getLevel() != null
+                ? LevelRenderer.getLightColor(be.getLevel(), be.getBlockPos().above())
+                : packedLight;
+
         VertexConsumer vertexConsumer = BOOK_LOCATION.buffer(bufferSource, RenderType::entitySolid);
-        this.bookModel.render(poseStack, vertexConsumer, packedLight, packedOverlay, -1);
+        this.bookModel.render(poseStack, vertexConsumer, effectiveLight, packedOverlay, -1);
         poseStack.popPose();
     }
 }

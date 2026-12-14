@@ -157,8 +157,13 @@ public final class MarketPricingEngine {
         int stock = economy.getItemStock(id);
         long total = 0L;
         for (int i = 0; i < qty; i++) {
-            double unitValue = computeRawUnitValue(economy, entry, id, stock + i, biomeMults, census);
-            total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+            double unitValue = computeRawUnitValue(economy, entry, id, stock + i, biomeMults, census, false);
+            long unitPay = Math.max(0L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+            if (unitPay == 0L) {
+                // Once saturated to 0, all subsequent units in the same batch are also 0
+                break;
+            }
+            total += unitPay;
         }
         return total;
     }
@@ -185,7 +190,7 @@ public final class MarketPricingEngine {
         int stock = economy.getItemStock(id);
         long total = 0L;
         for (int i = 0; i < qty; i++) {
-            double unitValue = computeRawUnitValue(economy, entry, id, Math.max(0, stock - i - 1), biomeMults, census);
+            double unitValue = computeRawUnitValue(economy, entry, id, Math.max(0, stock - i - 1), biomeMults, census, true);
             total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
         }
         return total;
@@ -197,7 +202,8 @@ public final class MarketPricingEngine {
             ResourceLocation itemId,
             int currentStock,
             MarketCategory.BiomeMultipliers biomeMults,
-            Map<VillagerProfession, Integer> census
+            Map<VillagerProfession, Integer> census,
+            boolean forExport
     ) {
         MarketCategory category = entry.category();
         long baseFragments = entry.base();
@@ -215,9 +221,14 @@ public final class MarketPricingEngine {
         if (stockRatio <= 1.0f) {
             // Only wanted items earn a shortage premium when below target
             scarcityMult = Mth.lerp(stockRatio, wanted ? emptyDemandMult : 1.0f, 1.0f);
-        } else {
+        } else if (forExport || stockRatio <= 4.0f) {
+            // Between 1x and 4x target stock, decay toward oversupplyFloorMult
             float excess = Math.min(stockRatio - 1.0f, 3.0f) / 3.0f;
             scarcityMult = Mth.lerp(excess, 1.0f, oversupplyFloorMult);
+        } else {
+            // Past 4x target stock on player sales (input), saturate down to 0.0 at 8x target stock
+            float saturation = Math.min(stockRatio - 4.0f, 4.0f) / 4.0f;
+            scarcityMult = Mth.lerp(saturation, oversupplyFloorMult, 0.0f);
         }
 
         double raw = baseFragments * scarcityMult
@@ -225,7 +236,15 @@ public final class MarketPricingEngine {
         if (!wanted) {
             raw *= EmeraldTycoonConfig.UNWANTED_ITEM_MULTIPLIER.get();
         }
-        return entry.clamp(raw);
+        if (!forExport && scarcityMult <= 0.0f) {
+            return 0.0;
+        }
+        double clamped = entry.clamp(raw);
+        if (!forExport) {
+            // Allow entry.clamp's upper cap while permitting buyback price to decay below its min floor to 0
+            return Math.min(raw, clamped);
+        }
+        return clamped;
     }
     
     /** Village-wide price factor for a category: professions, biome, comfort and mood. */

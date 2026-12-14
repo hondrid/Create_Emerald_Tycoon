@@ -79,7 +79,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     private boolean draggingHorizontalBar = false;
 
     private long lastQuoteRequestMs = 0L;
-    
+
     private VillagerPanel tradesPanel;
     private int tradesRefreshTicks = 0;
 
@@ -131,36 +131,37 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         if (this.tradesPanel == null) {
             this.tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
         }
-        
+
         applyTabButtonState();
     }
 
     private void selectTab(Tab tab) {
-    	if (tab == Tab.DENOM) {
-    	    if (this.minecraft != null && this.minecraft.player != null) {
-    	        PacketDistributor.sendToServer(new OpenDenominationsPayload(this.menu.getMarketPos()));
-    	    }
-    	    return;
-    	}
+        if (tab == Tab.DENOM) {
+            if (this.minecraft != null && this.minecraft.player != null) {
+                PacketDistributor.sendToServer(new OpenDenominationsPayload(this.menu.getMarketPos()));
+            }
+            return;
+        }
 
-    	this.activeTab = tab;
-    	if (tab == Tab.STATS) {
-    	    this.statsVerticalScroll = 0.0;
-    	    this.statsHorizontalScroll = 0.0;
-    	}
-    	this.menu.setActiveTab(tab.index);
-    	applyTabButtonState();
+        this.activeTab = tab;
+        if (tab == Tab.STATS) {
+            this.statsVerticalScroll = 0.0;
+            this.statsHorizontalScroll = 0.0;
+        }
+        this.menu.setActiveTab(tab.index);
+        applyTabButtonState();
 
-    	PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-    			menu.getMarketPos(),
-    			GeneralMarketActionPayload.ActionType.SELECT_TAB,
-    			tab.index
-    			));
+        PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+                menu.getMarketPos(),
+                GeneralMarketActionPayload.ActionType.SELECT_TAB,
+                tab.index
+        ));
     }
 
     private void applyTabButtonState() {
         boolean isMarket = (this.activeTab == Tab.MARKET);
         this.menu.setMarketSlotsActive(isMarket);
+
         if (this.marketTabButton != null) {
             this.marketTabButton.active = (this.activeTab != Tab.MARKET);
         }
@@ -239,7 +240,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
             String fittedStatus = fitLineToWidth(status, this.imageWidth - 24);
             guiGraphics.drawString(this.font, fittedStatus, x + 12, y + 36, statusColor, false);
         }
-        
+
         if (this.activeTab == Tab.TRADES && this.tradesPanel != null) {
             this.tradesPanel.render(guiGraphics, this.leftPos + 12, this.topPos + 46, this.imageWidth - 24, 168, mouseX, mouseY);
             this.tradesPanel.renderTooltip(guiGraphics, mouseX, mouseY);
@@ -247,16 +248,23 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
 
         if (this.activeTab == Tab.MARKET) {
             renderMarketDualGrids(guiGraphics, x, y);
-        } else if (this.activeTab == Tab.TRADES) {
-        	drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
-            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
         } else if (this.activeTab == Tab.STATS) {
             renderScrollableStatsBox(guiGraphics);
         }
 
-        // Player inventory + hotbar
-        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
-        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+        // Player inventory + hotbar (hidden on the Villager / Trades tab)
+        if (this.activeTab != Tab.TRADES) {
+            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
+            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+        }
+    }
+
+    @Override
+    protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        guiGraphics.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, 0x404040, false);
+        if (this.activeTab != Tab.TRADES) {
+            guiGraphics.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0x404040, false);
+        }
     }
 
     private void renderMarketDualGrids(GuiGraphics guiGraphics, int x, int y) {
@@ -325,45 +333,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         guiGraphics.fill(barX + 1, thumbY, barX + SCROLL_BAR_W - 1, thumbY + thumbH, SCROLL_THUMB);
     }
 
-    private void renderTradesPlaceholderPanel(GuiGraphics guiGraphics, int x, int y) {
-        int boxX = x + 12;
-        int boxY = y + 47;
-        int boxW = this.imageWidth - 24;
-        int boxH = 80;
-
-        guiGraphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, SLOT_BG);
-        guiGraphics.renderOutline(boxX, boxY, boxW, boxH, SLOT_BORDER);
-
-        String title = (this.menu.getVillageName() != null && !this.menu.getVillageName().isBlank())
-                ? this.menu.getVillageName() + " - Villager Roster"
-                : "Villager Roster";
-        guiGraphics.drawString(this.font, fitLineToWidth(title, boxW - 10), boxX + 5, boxY + 5, TEXT_ACCENT, false);
-        guiGraphics.drawString(
-                this.font,
-                "Tracked Villagers: " + this.menu.getVillagerCount(),
-                boxX + 5,
-                boxY + 17,
-                TEXT_PRIMARY,
-                false
-        );
-        guiGraphics.drawString(
-                this.font,
-                fitLineToWidth("Select a villager to fulfill trades & tier-up.", boxW - 10),
-                boxX + 5,
-                boxY + 31,
-                TEXT_MUTED,
-                false
-        );
-        guiGraphics.drawString(
-                this.font,
-                fitLineToWidth("Name tags, trade overrides & details coming here.", boxW - 10),
-                boxX + 5,
-                boxY + 43,
-                TEXT_MUTED,
-                false
-        );
-    }
-
     private List<String> buildStatsLines() {
         String villageLabel = (this.menu.getVillageName() != null && !this.menu.getVillageName().isBlank())
                 ? this.menu.getVillageName()
@@ -375,16 +344,19 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 : 0.0;
 
         List<String> lines = new ArrayList<>();
-        lines.add(villageLabel + " [" + mood + "]");
+        lines.add(villageLabel);
+        lines.add(" [" + mood + "]");
         lines.add("Exports: " + exportStatus);
         lines.add("Pop: " + this.menu.getVillagerCount() + " Beds: " + this.menu.getBedCount()
-                + String.format(Locale.ROOT, " (%.2f/v)", bedRatio));
-        lines.add("Comfort: " + formatMult(this.menu.getComfortMultiplier())
-                + " Vault: " + GeneralMarketMenu.formatFragments(this.menu.getVillageFragments()));
-        lines.add("Demand F/R/G: " + formatMult(this.menu.getFoodDemandMult())
+                + String.format(Locale.ROOT, " (%.2f/villager)", bedRatio));
+        lines.add("Comfort: " + formatMult(this.menu.getComfortMultiplier()));
+        lines.add("Vault: " + GeneralMarketMenu.formatFragments(this.menu.getVillageFragments()));
+        lines.add("Demand: Food/Resources/Goods"); 
+        lines.add(" " + this.menu.getFoodDemandMult()
                 + " / " + formatMult(this.menu.getResourceDemandMult())
                 + " / " + formatMult(this.menu.getGoodsDemandMult()));
-        lines.add("Biome F/R/G: " + formatMult(this.menu.getBiomeFoodMult())
+        lines.add("Biome: Food/Resources/Goods");
+        lines.add(" " + this.menu.getBiomeFoodMult()
                 + " / " + formatMult(this.menu.getBiomeResourceMult())
                 + " / " + formatMult(this.menu.getBiomeGoodsMult()));
         return lines;
@@ -749,8 +721,12 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 continue;
             }
             long price = this.menu.getBuyingUnitPrice(i);
-            if (price <= 0L) continue;
-            drawMiniTag(guiGraphics, slot, "+" + compactPriceLabel(price), TEXT_BUY_TAG);
+            if (price < 0L) continue;
+            if(price == 0L) {
+            	drawMiniTag(guiGraphics, slot, "+" + compactPriceLabel(price), TEXT_WARN);
+            } else {
+            	drawMiniTag(guiGraphics, slot, "+" + compactPriceLabel(price), TEXT_BUY_TAG);
+            }
         }
     }
 
@@ -773,7 +749,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         super.render(guiGraphics, mouseX, mouseY, partialTick);
         renderMarketPriceLabels(guiGraphics);
 
-        if (this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
+        if (this.activeTab!=Tab.TRADES && this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
             int hx = this.leftPos + this.hoveredSlot.x;
             int hy = this.topPos + this.hoveredSlot.y;
             guiGraphics.fill(hx, hy, hx + 16, hy + 16, SLOT_HOVER);
@@ -819,21 +795,24 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 requestQuoteRefresh();
             }
         }
+        
+        long stock = this.menu.getSellingDbStock(this.hoveredSlot.index);
+        lines.add(Component.literal("Village Stock: " + String.format(Locale.ROOT, "%,d", stock))
+                .withStyle(ChatFormatting.YELLOW));
 
         guiGraphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
     }
-    
+
     @Override
     protected void containerTick() {
         super.containerTick();
         if ((this.activeTab == Tab.TRADES || this.activeTab == Tab.STATS) && ++this.tradesRefreshTicks >= 20) {
             this.tradesRefreshTicks = 0;
             PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-            		menu.getMarketPos(),
-            		GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
-            		activeTab.index
-            		));
-
+                    menu.getMarketPos(),
+                    GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
+                    activeTab.index
+            ));
         }
     }
 
@@ -842,9 +821,44 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         if (now - lastQuoteRequestMs < 1000L) return;
         lastQuoteRequestMs = now;
         PacketDistributor.sendToServer(new GeneralMarketActionPayload(
-        		menu.getMarketPos(),
-        		GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
-        		0
-        		));
+                menu.getMarketPos(),
+                GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
+                0
+        ));
+    }
+    
+    private boolean isPlayerSlotHidden(Slot slot) {
+        return this.activeTab == Tab.TRADES && slot.container == this.playerInventory;
+    }
+
+    @Override
+    protected void renderSlot(GuiGraphics guiGraphics, Slot slot) {
+        if (isPlayerSlotHidden(slot)) {
+            return;
+        }
+        super.renderSlot(guiGraphics, slot);
+    }
+
+    @Override
+    protected boolean isHovering(int x, int y, int width, int height, double mouseX, double mouseY) {
+        if (this.activeTab == Tab.TRADES && y >= GeneralMarketMenu.PLAYER_INV_Y) {
+            return false;
+        }
+        return super.isHovering(x, y, width, height, mouseX, mouseY);
+    }
+
+    @Override
+    protected void slotClicked(Slot slot, int slotId, int mouseButton, net.minecraft.world.inventory.ClickType type) {
+        if (slot != null && isPlayerSlotHidden(slot)) {
+            return;
+        }
+        super.slotClicked(slot, slotId, mouseButton, type);
+    }
+    
+    private static String compactCountLabel(long count) {
+        if (count < 1_000L) return String.valueOf(count);
+        if (count < 10_000L) return String.format(Locale.ROOT, "%.1fk", count / 1_000.0);
+        if (count < 1_000_000L) return (count / 1_000L) + "k";
+        return String.format(Locale.ROOT, "%.1fM", count / 1_000_000.0);
     }
 }
