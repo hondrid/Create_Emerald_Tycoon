@@ -83,7 +83,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 
     // Maps visible viewport index (0..17) -> unit price in fragments & exact DB stock count
     private final Map<Integer, Long> sellingUnitPrices = new LinkedHashMap<>();
-    private final Map<Integer, Integer> sellingDbStocks = new LinkedHashMap<>();
+    public final Map<Integer, Integer> sellingDbStocks = new LinkedHashMap<>();
     private final Map<Integer, Long> buyingUnitPrices = new LinkedHashMap<>();
     private final Map<Integer, Integer> buyingDbStocks = new LinkedHashMap<>();
     private final Map<ResourceLocation, Long> sellQuotes = new HashMap<>();
@@ -246,6 +246,17 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     public long getSellQuote(ResourceLocation itemId) {
         return sellQuotes.getOrDefault(itemId, 0L);
     }
+    
+    public long getSellingStock(ResourceLocation itemId){
+    	for(MarketEntry e : sellingCatalog)
+    	{
+    		if(e.itemId==itemId)
+    		{
+    			return e.stock;
+    		}
+    	}
+    	return 0;
+    }
 
     public String getVillageName() {
         return villageName;
@@ -358,15 +369,19 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 
         // 2. Village Buying catalog: items the village wants to purchase, ordered by lowest stock ratio (highest demand)
         List<MarketEntry> demandCandidates = new ArrayList<>();
-        for (Map.Entry<ResourceLocation, Integer> e : economy.getAllItemStock().entrySet()) {
-            Item item = BuiltInRegistries.ITEM.get(e.getKey());
+        var buyable = new java.util.LinkedHashSet<>(economy.getNeedTargets().keySet());
+        buyable.addAll(economy.getAllItemStock().keySet());   // wanted items show even at zero stock
+        for (ResourceLocation id : buyable) {
+            Item item = BuiltInRegistries.ITEM.get(id);
             if (item == Items.AIR || isPureEmeraldCurrency(item)) continue;
             ItemStack sample = new ItemStack(item);
             long inputPrice = MarketPricingEngine.calculateInputPriceFragments(economy, sample, biome, census);
-            demandCandidates.add(new MarketEntry(e.getKey(), Math.max(0, e.getValue()), inputPrice));
+            demandCandidates.add(new MarketEntry(id, economy.getItemStock(id), inputPrice));
         }
         demandCandidates.sort(Comparator
-                .comparingInt(MarketEntry::stock)
+                .comparingDouble((MarketEntry entry) -> economy.getNeedTarget(entry.itemId()) > 0
+                        ? entry.stock() / (double) economy.getNeedTarget(entry.itemId())
+                        : Double.MAX_VALUE)
                 .thenComparing(Comparator.comparingLong(MarketEntry::unitPrice).reversed())
                 .thenComparing(entry -> entry.itemId().toString()));
         buyingCatalog.addAll(demandCandidates);
@@ -742,11 +757,11 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 		for (int i = 0; i < GRID_SLOT_COUNT; i++) {
 			ItemStack sellStack = sellingContainer.getItem(i);
 			if (!sellStack.isEmpty()) {
-				out.add(new GeneralMarketSyncPayload.SlotItem(i,BuiltInRegistries.ITEM.getKey(sellStack.getItem()),sellStack.getCount()));
+				out.add(new GeneralMarketSyncPayload.SlotItem(i,BuiltInRegistries.ITEM.getKey(sellStack.getItem()),sellStack.getCount(),sellingDbStocks.getOrDefault(i, 0)));
 			}
 			ItemStack buyStack = buyingContainer.getItem(i);
 			if (!buyStack.isEmpty()) {
-				out.add(new GeneralMarketSyncPayload.SlotItem(GRID_SLOT_COUNT + i,BuiltInRegistries.ITEM.getKey(buyStack.getItem()),buyStack.getCount()));
+				out.add(new GeneralMarketSyncPayload.SlotItem(GRID_SLOT_COUNT + i,BuiltInRegistries.ITEM.getKey(buyStack.getItem()),buyStack.getCount(),buyingDbStocks.getOrDefault(i, 0)));
 			}
 		}
 		return out;
@@ -779,16 +794,21 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 		
 		this.sellingContainer.clearContent();
 		this.buyingContainer.clearContent();
+		this.sellingDbStocks.clear();
+		this.buyingDbStocks.clear();
 		for (GeneralMarketSyncPayload.SlotItem si : p.slotItems()) {
 			if (!BuiltInRegistries.ITEM.containsKey(si.itemId())) continue;
 			Item item = BuiltInRegistries.ITEM.get(si.itemId());
 			if (item == Items.AIR) continue;
 			int count = Math.max(1, Math.min(item.getDefaultMaxStackSize(), si.count()));
+			
 			ItemStack stack = new ItemStack(item, count);
 			if (si.slot() >= 0 && si.slot() < GRID_SLOT_COUNT) {
 				this.sellingContainer.setItem(si.slot(), stack);
+				this.sellingDbStocks.put(si.slot(), si.stock());
 			} else if (si.slot() >= GRID_SLOT_COUNT && si.slot() < TOTAL_MARKET_SLOTS) {
 				this.buyingContainer.setItem(si.slot() - GRID_SLOT_COUNT, stack);
+				this.buyingDbStocks.put(si.slot() - GRID_SLOT_COUNT, si.stock());
 			}
 		}
 		this.sellingContainer.setChanged();

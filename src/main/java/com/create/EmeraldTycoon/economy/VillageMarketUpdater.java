@@ -82,8 +82,9 @@ public final class VillageMarketUpdater {
             if (dayPassed) {
                 MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(marketPos));
                 int days = Math.min(elapsedDays, EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get());
+                List<Villager> workers = VillagerRoster.nearby(level, marketPos);
                 for (int d = 0; d < days; d++) {
-                    simulateSingleDay(economy, census, villagers, biomeMults);
+                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults);
                 }
             }
             economy.setLastUpdatedDay(currentDay);
@@ -193,36 +194,6 @@ public final class VillageMarketUpdater {
                 type -> type.is(PoiTypes.HOME), center, radius, PoiManager.Occupancy.ANY);
     }
 
-    private static void simulateSingleDay(
-            VillageEconomy economy,
-            Map<VillagerProfession, Integer> census,
-            int totalVillagers,
-            MarketCategory.BiomeMultipliers biomeMults
-    ) {
-        int foodNeeded = totalVillagers * 2;
-        if (foodNeeded > 0) {
-            consumeFoodFromStock(economy, foodNeeded);
-        }
-
-        int farmers = census.getOrDefault(VillagerProfession.FARMER, 0);
-        if (farmers > 0) {
-            int yield = Math.max(1, Math.round(farmers * 3.0f / biomeMults.foodScarcity()));
-            economy.addItemStock(BuiltInRegistries.ITEM.getKey(Items.BREAD), yield);
-        }
-
-        int masons = census.getOrDefault(VillagerProfession.MASON, 0);
-        if (masons > 0) {
-            int yield = Math.max(1, Math.round(masons * 4.0f / biomeMults.resourceScarcity()));
-            economy.addItemStock(BuiltInRegistries.ITEM.getKey(Items.COBBLESTONE), yield);
-        }
-
-        int librarians = census.getOrDefault(VillagerProfession.LIBRARIAN, 0);
-        if (librarians > 0) {
-            int yield = Math.max(1, Math.round(librarians * 2.0f / biomeMults.goodsScarcity()));
-            economy.addItemStock(BuiltInRegistries.ITEM.getKey(Items.PAPER), yield);
-        }
-    }
-
     private static void applyViolentRiotEffects(ServerLevel level, BlockPos center, int villagerCount) {
         double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
         AABB box = new AABB(center).inflate(radius);
@@ -253,20 +224,6 @@ public final class VillageMarketUpdater {
                 raider.finalizeSpawn(level, level.getCurrentDifficultyAt(spawnPos), MobSpawnType.EVENT, null);
                 level.addFreshEntity(raider);
             }
-        }
-    }
-
-    private static void consumeFoodFromStock(VillageEconomy economy, int unitsToConsume) {
-        int remaining = unitsToConsume;
-        for (ResourceLocation itemId : List.copyOf(economy.getAllItemStock().keySet())) {
-            if (remaining <= 0) break;
-            Item item = BuiltInRegistries.ITEM.get(itemId);
-            if (MarketCategory.classify(new ItemStack(item)) != MarketCategory.FOOD) continue;
-
-            int available = economy.getItemStock(itemId);
-            int taken = Math.min(available, remaining);
-            economy.removeItemStock(itemId, taken);
-            remaining -= taken;
         }
     }
 

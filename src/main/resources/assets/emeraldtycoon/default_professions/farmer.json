@@ -1,0 +1,18 @@
+{
+  "consumes": [
+    {"item": "minecraft:bone_meal", "tier": 1, "amount": 1},
+    {"item": "minecraft:pumpkin", "tier": 2, "amount": 0.25},
+    {"item": "minecraft:melon", "tier": 3, "amount": 0.25}
+  ],
+  "produces": [
+    {"item": "minecraft:wheat", "tier": 1, "amount": 8},
+    {"item": "minecraft:potato", "tier": 1, "amount": 6},
+    {"item": "minecraft:carrot", "tier": 1, "amount": 6},
+    {"item": "minecraft:bread", "tier": 1, "amount": 6},
+    {"item": "minecraft:apple", "tier": 2, "amount": 4},
+    {"item": "minecraft:pumpkin_pie", "tier": 2, "amount": 3},
+    {"item": "minecraft:cookie", "tier": 3, "amount": 8},
+    {"item": "minecraft:cake", "tier": 4, "amount": 1},
+    {"item": "minecraft:golden_carrot", "tier": 5, "amount": 2}
+  ]
+}

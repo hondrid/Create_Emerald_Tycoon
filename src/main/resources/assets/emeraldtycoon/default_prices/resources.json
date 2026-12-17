@@ -1,0 +1,24 @@
+{
+  "categoryMultiplier": 1.0,
+  "namespaces": {},
+  "items": {
+    "minecraft:iron_ingot": {
+      "baseFragments": 36,
+      "minFragments": 12,
+      "maxFragments": 144
+    },
+    "minecraft:diamond": {
+      "baseFragments": 270,
+      "minFragments": 90,
+      "maxFragments": 900
+    }
+  },
+  "tags": {
+    "minecraft:logs": {
+      "baseFragments": 12
+    },
+    "c:ores": {
+      "multiplier": 1.25
+    }
+  }
+}

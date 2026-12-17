@@ -1,0 +1,14 @@
+{
+  "consumes": [
+    {"item": "minecraft:shears", "tier": 1, "amount": 0.05},
+    {"item": "minecraft:wheat", "tier": 1, "amount": 1},
+    {"item": "minecraft:white_dye", "tier": 2, "amount": 0.25}
+  ],
+  "produces": [
+    {"item": "minecraft:white_wool", "tier": 1, "amount": 4},
+    {"item": "minecraft:mutton", "tier": 1, "amount": 3},
+    {"item": "minecraft:white_carpet", "tier": 3, "amount": 4},
+    {"item": "minecraft:white_bed", "tier": 3, "amount": 1},
+    {"item": "minecraft:painting", "tier": 5, "amount": 1}
+  ]
+}

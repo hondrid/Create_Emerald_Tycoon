@@ -1,0 +1,15 @@
+{
+  "consumes": [
+    {"item": "minecraft:string", "tier": 1, "amount": 0.5},
+    {"item": "minecraft:coal", "tier": 1, "amount": 0.5},
+    {"item": "minecraft:oak_boat", "tier": 4, "amount": 0.1}
+  ],
+  "produces": [
+    {"item": "minecraft:cod", "tier": 1, "amount": 6},
+    {"item": "minecraft:cooked_cod", "tier": 1, "amount": 4},
+    {"item": "minecraft:salmon", "tier": 2, "amount": 5},
+    {"item": "minecraft:cooked_salmon", "tier": 2, "amount": 3},
+    {"item": "minecraft:tropical_fish", "tier": 4, "amount": 2},
+    {"item": "minecraft:pufferfish", "tier": 5, "amount": 1}
+  ]
+}

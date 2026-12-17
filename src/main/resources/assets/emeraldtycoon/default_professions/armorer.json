@@ -1,0 +1,15 @@
+{
+  "consumes": [
+    {"item": "minecraft:coal", "tier": 1, "amount": 1},
+    {"item": "minecraft:iron_ingot", "tier": 2, "amount": 0.5},
+    {"item": "minecraft:diamond", "tier": 4, "amount": 0.05}
+  ],
+  "produces": [
+    {"item": "minecraft:iron_helmet", "tier": 1, "amount": 1},
+    {"item": "minecraft:iron_boots", "tier": 1, "amount": 1},
+    {"item": "minecraft:iron_chestplate", "tier": 2, "amount": 1},
+    {"item": "minecraft:chainmail_leggings", "tier": 2, "amount": 1},
+    {"item": "minecraft:shield", "tier": 3, "amount": 1},
+    {"item": "minecraft:diamond_boots", "tier": 4, "amount": 1}
+  ]
+}

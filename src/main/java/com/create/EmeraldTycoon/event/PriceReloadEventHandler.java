@@ -3,6 +3,7 @@ package com.create.EmeraldTycoon.event;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.PriceCatalog;
+import com.create.EmeraldTycoon.economy.ProfessionTables;
 
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -19,11 +20,16 @@ public final class PriceReloadEventHandler {
     public static void onServerAboutToStart(ServerAboutToStartEvent event) {
     	PriceCatalog.reload();
         BiomePriceManager.loadOrCreate();
+        ProfessionTables.reload();
     }
 
     @SubscribeEvent
     public static void onAddReloadListeners(AddReloadListenerEvent event) {
-        event.addListener((ResourceManagerReloadListener) resourceManager -> BiomePriceManager.loadOrCreate());
+        event.addListener((ResourceManagerReloadListener) resourceManager -> {
+            BiomePriceManager.loadOrCreate();
+            PriceCatalog.reload();
+            ProfessionTables.reload();
+        });
     }
     
     @SubscribeEvent

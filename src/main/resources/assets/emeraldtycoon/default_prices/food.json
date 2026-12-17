@@ -1,0 +1,12 @@
+{
+  "categoryMultiplier": 1.0,
+  "namespaces": {},
+  "items": {
+    "minecraft:bread": {
+      "baseFragments": 18,
+      "minFragments": 6,
+      "maxFragments": 72
+    }
+  },
+  "tags": {}
+}

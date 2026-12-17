@@ -1,0 +1,14 @@
+{
+  "consumes": [
+    {"item": "minecraft:rotten_flesh", "tier": 1, "amount": 1},
+    {"item": "minecraft:gold_ingot", "tier": 2, "amount": 0.25},
+    {"item": "minecraft:glass_bottle", "tier": 4, "amount": 0.25}
+  ],
+  "produces": [
+    {"item": "minecraft:redstone", "tier": 1, "amount": 4},
+    {"item": "minecraft:lapis_lazuli", "tier": 2, "amount": 4},
+    {"item": "minecraft:glowstone", "tier": 3, "amount": 3},
+    {"item": "minecraft:ender_pearl", "tier": 4, "amount": 1},
+    {"item": "minecraft:experience_bottle", "tier": 5, "amount": 3}
+  ]
+}

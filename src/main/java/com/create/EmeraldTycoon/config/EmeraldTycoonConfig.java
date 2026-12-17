@@ -56,6 +56,26 @@ public final class EmeraldTycoonConfig
             .comment("If true, violent riots turn villagers into pillagers and spawn raiders. This cannot be undone.")
             .define("violentRiotEffects", false);
 
+    public static final ModConfigSpec.IntValue STOCK_BUFFER_DAYS = BUILDER
+            .comment("Days of consumption a village tries to keep in stock (sets the price threshold).")
+            .defineInRange("stockBufferDays", 8, 1, 64);
+
+    public static final ModConfigSpec.DoubleValue SUBSISTENCE_OUTPUT = BUILDER
+            .comment("Chance a villager with none of their needs met still produces something each day.")
+            .defineInRange("subsistenceOutput", 0.25, 0.0, 1.0);
+
+    public static final ModConfigSpec.IntValue PRODUCTION_STOCK_CAP = BUILDER
+            .comment("Villagers stop adding an item once the village holds this many.")
+            .defineInRange("productionStockCap", 256, 0, 100000);
+
+    public static final ModConfigSpec.IntValue DAILY_INCOME_PER_TIER = BUILDER
+            .comment("Fragments added to the village bank per villager tier per fully supplied day (9 = 1 emerald).")
+            .defineInRange("dailyIncomeFragmentsPerTier", 3, 0, 1000);
+
+    public static final ModConfigSpec.IntValue DAILY_VILLAGER_XP = BUILDER
+            .comment("Profession XP a fully supplied villager gains per day. 0 disables.")
+            .defineInRange("dailyVillagerXp", 2, 0, 100);
+
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();
 

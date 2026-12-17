@@ -1,0 +1,15 @@
+{
+  "consumes": [
+    {"item": "minecraft:coal", "tier": 1, "amount": 0.5},
+    {"item": "minecraft:wheat", "tier": 1, "amount": 1},
+    {"item": "minecraft:dried_kelp_block", "tier": 4, "amount": 0.1}
+  ],
+  "produces": [
+    {"item": "minecraft:chicken", "tier": 1, "amount": 4},
+    {"item": "minecraft:porkchop", "tier": 1, "amount": 4},
+    {"item": "minecraft:cooked_chicken", "tier": 2, "amount": 4},
+    {"item": "minecraft:cooked_porkchop", "tier": 2, "amount": 3},
+    {"item": "minecraft:cooked_beef", "tier": 3, "amount": 3},
+    {"item": "minecraft:sweet_berries", "tier": 5, "amount": 6}
+  ]
+}

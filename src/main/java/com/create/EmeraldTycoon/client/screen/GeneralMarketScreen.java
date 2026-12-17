@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -764,7 +765,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
             super.renderTooltip(guiGraphics, mouseX, mouseY);
             return;
         }
-
+        
         ItemStack stack = this.hoveredSlot.getItem();
         List<Component> lines = new ArrayList<>(this.getTooltipFromItem(this.minecraft, stack));
 
@@ -795,8 +796,8 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 requestQuoteRefresh();
             }
         }
-        
-        long stock = this.menu.getSellingDbStock(this.hoveredSlot.index);
+        //ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem().asItem());
+        long stock = this.menu.getSellingDbStock(this.hoveredSlot.index);//this.menu.getSellingStock(itemId);
         lines.add(Component.literal("Village Stock: " + String.format(Locale.ROOT, "%,d", stock))
                 .withStyle(ChatFormatting.YELLOW));
 

@@ -1,0 +1,13 @@
+{
+  "consumes": [
+    {"item": "minecraft:leather", "tier": 1, "amount": 1},
+    {"item": "minecraft:flint", "tier": 2, "amount": 0.25},
+    {"item": "minecraft:rabbit_hide", "tier": 4, "amount": 0.25}
+  ],
+  "produces": [
+    {"item": "minecraft:leather", "tier": 1, "amount": 3},
+    {"item": "minecraft:leather_boots", "tier": 1, "amount": 1},
+    {"item": "minecraft:leather_chestplate", "tier": 2, "amount": 1},
+    {"item": "minecraft:saddle", "tier": 5, "amount": 1}
+  ]
+}

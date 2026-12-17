@@ -1,0 +1,13 @@
+{
+  "consumes": [
+    {"item": "minecraft:paper", "tier": 1, "amount": 2},
+    {"item": "minecraft:glass_pane", "tier": 2, "amount": 0.5},
+    {"item": "minecraft:compass", "tier": 3, "amount": 0.1}
+  ],
+  "produces": [
+    {"item": "minecraft:paper", "tier": 1, "amount": 4},
+    {"item": "minecraft:map", "tier": 1, "amount": 2},
+    {"item": "minecraft:item_frame", "tier": 3, "amount": 2},
+    {"item": "minecraft:white_banner", "tier": 4, "amount": 1}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "consumes": [
+    {"item": "minecraft:paper", "tier": 1, "amount": 2},
+    {"item": "minecraft:ink_sac", "tier": 2, "amount": 0.25},
+    {"item": "minecraft:book", "tier": 2, "amount": 0.25}
+  ],
+  "produces": [
+    {"item": "minecraft:paper", "tier": 1, "amount": 6},
+    {"item": "minecraft:book", "tier": 1, "amount": 2},
+    {"item": "minecraft:bookshelf", "tier": 1, "amount": 1},
+    {"item": "minecraft:lantern", "tier": 2, "amount": 2},
+    {"item": "minecraft:glass", "tier": 3, "amount": 4},
+    {"item": "minecraft:compass", "tier": 4, "amount": 1},
+    {"item": "minecraft:name_tag", "tier": 5, "amount": 1}
+  ]
+}

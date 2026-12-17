@@ -1,0 +1,14 @@
+{
+  "consumes": [
+    {"item": "minecraft:coal", "tier": 1, "amount": 1},
+    {"item": "minecraft:iron_ingot", "tier": 2, "amount": 0.5},
+    {"item": "minecraft:diamond", "tier": 4, "amount": 0.05}
+  ],
+  "produces": [
+    {"item": "minecraft:stone_pickaxe", "tier": 1, "amount": 1},
+    {"item": "minecraft:stone_axe", "tier": 1, "amount": 1},
+    {"item": "minecraft:iron_pickaxe", "tier": 3, "amount": 1},
+    {"item": "minecraft:iron_shovel", "tier": 3, "amount": 1},
+    {"item": "minecraft:diamond_pickaxe", "tier": 5, "amount": 1}
+  ]
+}

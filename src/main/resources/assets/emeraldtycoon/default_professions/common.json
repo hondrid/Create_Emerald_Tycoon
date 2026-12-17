@@ -1,0 +1,8 @@
+{
+  "consumes": [
+    {"item": "minecraft:bread", "tier": 1, "amount": 0.5},
+    {"item": "minecraft:potato", "tier": 1, "amount": 0.25},
+    {"item": "minecraft:carrot", "tier": 1, "amount": 0.25}
+  ],
+  "produces": []
+}

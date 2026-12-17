@@ -1,0 +1,15 @@
+{
+  "consumes": [
+    {"item": "minecraft:stick", "tier": 1, "amount": 2},
+    {"item": "minecraft:flint", "tier": 2, "amount": 0.5},
+    {"item": "minecraft:feather", "tier": 3, "amount": 0.5},
+    {"item": "minecraft:string", "tier": 4, "amount": 0.5}
+  ],
+  "produces": [
+    {"item": "minecraft:arrow", "tier": 1, "amount": 8},
+    {"item": "minecraft:flint", "tier": 2, "amount": 3},
+    {"item": "minecraft:bow", "tier": 2, "amount": 1},
+    {"item": "minecraft:crossbow", "tier": 3, "amount": 1},
+    {"item": "minecraft:tipped_arrow", "tier": 5, "amount": 2}
+  ]
+}

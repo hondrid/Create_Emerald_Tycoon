@@ -24,30 +24,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class MarketPricingEngine {
     private MarketPricingEngine() {}
 
-    private static float computeProfessionDemandModifier(
-            MarketCategory category,
-            Map<VillagerProfession, Integer> census,
-            int totalVillagers
-    ) {
-        int relevantWorkers = 0;
-        for (Map.Entry<VillagerProfession, Integer> entry : census.entrySet()) {
-            VillagerProfession prof = entry.getKey();
-            int count = entry.getValue();
-            if (category == MarketCategory.FOOD &&
-                    (prof == VillagerProfession.FARMER || prof == VillagerProfession.FISHERMAN || prof == VillagerProfession.BUTCHER)) {
-                relevantWorkers += count;
-            } else if (category == MarketCategory.RESOURCES &&
-                    (prof == VillagerProfession.MASON || prof == VillagerProfession.TOOLSMITH || prof == VillagerProfession.WEAPONSMITH)) {
-                relevantWorkers += count;
-            } else if (category == MarketCategory.GOODS &&
-                    (prof == VillagerProfession.LIBRARIAN || prof == VillagerProfession.CLERIC || prof == VillagerProfession.ARMORER || prof == VillagerProfession.LEATHERWORKER)) {
-                relevantWorkers += count;
-            }
-        }
-        float workerShare = (float) relevantWorkers / (float) Math.max(1, totalVillagers);
-        return 1.0f - Mth.clamp(workerShare * 0.25f, 0.0f, 0.25f);
-    }
-
     /**
      * Combines stored food per villager, bed-to-villager housing coverage, and total stock volume
      * (including slight oversupply drag when total stock is huge) into a baseline comfort multiplier.
@@ -213,26 +189,12 @@ public final class MarketPricingEngine {
         boolean wanted = need > 0;
         int targetStock = wanted ? need : Math.max(4, villagers * 2);
 
-        float emptyDemandMult = EmeraldTycoonConfig.EMPTY_STOCK_DEMAND_MULTIPLIER.get().floatValue();
-        float oversupplyFloorMult = EmeraldTycoonConfig.OVERSUPPLY_FLOOR_MULTIPLIER.get().floatValue();
+        float scarcityMult = scarcityMultiplier(currentStock, targetStock, wanted, forExport);
 
-        float stockRatio = (float) currentStock / (float) Math.max(1, targetStock);
-        float scarcityMult;
-        if (stockRatio <= 1.0f) {
-            // Only wanted items earn a shortage premium when below target
-            scarcityMult = Mth.lerp(stockRatio, wanted ? emptyDemandMult : 1.0f, 1.0f);
-        } else if (forExport || stockRatio <= 4.0f) {
-            // Between 1x and 4x target stock, decay toward oversupplyFloorMult
-            float excess = Math.min(stockRatio - 1.0f, 3.0f) / 3.0f;
-            scarcityMult = Mth.lerp(excess, 1.0f, oversupplyFloorMult);
-        } else {
-            // Past 4x target stock on player sales (input), saturate down to 0.0 at 8x target stock
-            float saturation = Math.min(stockRatio - 4.0f, 4.0f) / 4.0f;
-            scarcityMult = Mth.lerp(saturation, oversupplyFloorMult, 0.0f);
-        }
-
+        // Biome is already part of the target, so only comfort and mood scale the price
         double raw = baseFragments * scarcityMult
-                * getDailyCategoryDemandMultiplier(economy, category, census, biomeMults);
+                * economy.getComfortMultiplier()
+                * economy.getMoodState().priceMultiplier();
         if (!wanted) {
             raw *= EmeraldTycoonConfig.UNWANTED_ITEM_MULTIPLIER.get();
         }
@@ -246,19 +208,42 @@ public final class MarketPricingEngine {
         }
         return clamped;
     }
+
+    /** Price factor from how full the village is compared with its target. */
+    private static float scarcityMultiplier(int stock, int target, boolean wanted, boolean forExport) {
+        float emptyDemandMult = EmeraldTycoonConfig.EMPTY_STOCK_DEMAND_MULTIPLIER.get().floatValue();
+        float floor = EmeraldTycoonConfig.OVERSUPPLY_FLOOR_MULTIPLIER.get().floatValue();
+        float ratio = (float) stock / (float) Math.max(1, target);
+        if (ratio <= 1.0f) {
+            // Only wanted items earn a shortage premium when below target
+            return Mth.lerp(ratio, wanted ? emptyDemandMult : 1.0f, 1.0f);
+        }
+        if (forExport || ratio <= 4.0f) {
+            // Between 1x and 4x target stock, decay toward the floor
+            return Mth.lerp(Math.min(ratio - 1.0f, 3.0f) / 3.0f, 1.0f, floor);
+        }
+        // Past 4x target on player sales, saturate down to 0 at 8x
+        return Mth.lerp(Math.min(ratio - 4.0f, 4.0f) / 4.0f, floor, 0.0f);
+    }
     
-    /** Village-wide price factor for a category: professions, biome, comfort and mood. */
+    /** Average price factor of the wanted items in a category, shown on the Stats tab. */
     public static float getDailyCategoryDemandMultiplier(
             VillageEconomy economy,
             MarketCategory category,
             Map<VillagerProfession, Integer> census,
             @Nullable MarketCategory.BiomeMultipliers biomeMults
     ) {
-        int villagers = Math.max(1, economy.getVillagerCount());
-        float biomeMult = biomeMults != null ? biomeMults.forCategory(category) : 1.0f;
-        return computeProfessionDemandModifier(category, census, villagers)
-                * biomeMult
-                * economy.getComfortMultiplier()
-                * economy.getMoodState().priceMultiplier();
+        float total = 0.0f;
+        int count = 0;
+        for (Map.Entry<ResourceLocation, Integer> need : economy.getNeedTargets().entrySet()) {
+            Item item = BuiltInRegistries.ITEM.get(need.getKey());
+            if (PriceCatalog.resolve(item).category() != category) {
+                continue;
+            }
+            total += scarcityMultiplier(economy.getItemStock(need.getKey()), need.getValue(), true, true);
+            count++;
+        }
+        float scarcity = count > 0 ? total / count : 1.0f;
+        return scarcity * economy.getComfortMultiplier() * economy.getMoodState().priceMultiplier();
     }
 }

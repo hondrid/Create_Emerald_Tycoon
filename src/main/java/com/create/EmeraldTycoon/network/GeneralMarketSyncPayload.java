@@ -47,7 +47,7 @@ public record GeneralMarketSyncPayload(
     public static final int MAX_LIST_SIZE = 64;
 
     /** Visible item stack in a market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
-    public record SlotItem(int slot, ResourceLocation itemId, int count) {}
+    public record SlotItem(int slot, ResourceLocation itemId, int count, int stock) {}
 
     /** Buy/sell price for one market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
     public record SlotPrice(int slot, long buyPrice, long sellPrice) {}
@@ -98,6 +98,7 @@ public record GeneralMarketSyncPayload(
             buf.writeVarInt(item.slot());
             buf.writeResourceLocation(item.itemId());
             buf.writeVarInt(item.count());
+            buf.writeVarInt(item.stock());
         }
 
         List<SlotPrice> slots = capped(p.slotPrices);
@@ -140,7 +141,7 @@ public record GeneralMarketSyncPayload(
         int itemCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
         List<SlotItem> items = new ArrayList<>(itemCount);
         for (int i = 0; i < itemCount; i++) {
-            items.add(new SlotItem(buf.readVarInt(), buf.readResourceLocation(), buf.readVarInt()));
+            items.add(new SlotItem(buf.readVarInt(), buf.readResourceLocation(), buf.readVarInt(), buf.readVarInt()));
         }
 
         int slotCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));

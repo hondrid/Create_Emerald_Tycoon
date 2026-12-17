@@ -51,7 +51,7 @@ public final class PriceCatalog {
     private PriceCatalog() {}
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-    private static final String DEFAULT_RESOURCE = "/assets/" + EmeraldTycoonMain.MODID + "/default_prices.json";
+    private static final String DEFAULT_DIR = "/assets/" + EmeraldTycoonMain.MODID + "/default_prices/";
     private static final String EMPTY_CONFIG = "{\n  \"items\": {},\n  \"tags\": {},\n  \"namespaces\": {}\n}\n";
 
     public record PriceEntry(long base, long min, long max, MarketCategory category) {
@@ -67,8 +67,8 @@ public final class PriceCatalog {
 
     private static volatile Map<ResourceLocation, Rule> itemRules = Map.of();
     private static volatile Map<TagKey<Item>, Rule> tagRules = Map.of();
-    private static volatile Map<String, Double> namespaceMultipliers = Map.of();
-    private static volatile double globalMultiplier = 1.0;
+    private static volatile Map<String, Double> namespaceMultipliers = Map.of();   // "FOOD:modid"
+    private static volatile Map<MarketCategory, Double> categoryMultipliers = Map.of();
 
     private static final Map<Item, PriceEntry> CACHE = new ConcurrentHashMap<>();
 
@@ -91,23 +91,37 @@ public final class PriceCatalog {
         CACHE.clear();
     }
 
+    /** Loads prices/food.json, prices/resources.json and prices/goods.json. */
     public static synchronized void reload() {
-        Path path = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("custom_prices.json");
+        Path dir = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("prices");
+        Map<ResourceLocation, Rule> items = new HashMap<>();
+        // LinkedHashMap on purpose: first matching tag wins, so file order matters
+        Map<TagKey<Item>, Rule> tags = new LinkedHashMap<>();
+        Map<String, Double> namespaces = new HashMap<>();
+        Map<MarketCategory, Double> categories = new HashMap<>();
         try {
-            Files.createDirectories(path.getParent());
-            if (Files.notExists(path)) {
-                copyDefault(path);
-            }
-            try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-                JsonObject root = GSON.fromJson(reader, JsonObject.class);
-                if (root != null) {
-                    parse(root);
-                    EmeraldTycoonMain.LOGGER.info("Loaded {} item and {} tag price rules from {}",
-                            itemRules.size(), tagRules.size(), path);
+            Files.createDirectories(dir);
+            for (MarketCategory category : MarketCategory.values()) {
+                String name = category.name().toLowerCase(Locale.ROOT) + ".json";
+                Path path = dir.resolve(name);
+                if (Files.notExists(path)) {
+                    copyDefault(name, path);
+                }
+                try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                    JsonObject root = GSON.fromJson(reader, JsonObject.class);
+                    if (root != null) {
+                        parse(root, category, items, tags, namespaces, categories);
+                    }
                 }
             }
-        } catch (IOException | JsonParseException e) {
-            EmeraldTycoonMain.LOGGER.error("Failed to load price rules from {}; keeping previous rules.", path, e);
+            itemRules = Map.copyOf(items);
+            tagRules = Collections.unmodifiableMap(tags);
+            namespaceMultipliers = Map.copyOf(namespaces);
+            categoryMultipliers = Map.copyOf(categories);
+            EmeraldTycoonMain.LOGGER.info("Loaded {} item and {} tag price rules from {}",
+                    items.size(), tags.size(), dir);
+        } catch (IOException | RuntimeException e) {
+            EmeraldTycoonMain.LOGGER.error("Failed to load price rules from {}; keeping previous rules.", dir, e);
         }
         CACHE.clear();
     }
@@ -128,18 +142,20 @@ public final class PriceCatalog {
             }
         }
 
+        MarketCategory category = (rule != null && rule.category() != null) ? rule.category() : inferCategory(sample);
+
         double base;
         if (rule != null && rule.base() > 0L) {
             base = rule.base();
         } else {
-            base = estimate(sample) * namespaceMultipliers.getOrDefault(id.getNamespace(), 1.0);
+            base = estimate(sample)
+                    * namespaceMultipliers.getOrDefault(category.name() + ":" + id.getNamespace(), 1.0);
         }
         if (rule != null) {
             base *= rule.multiplier();
         }
-        base *= globalMultiplier;
+        base *= categoryMultipliers.getOrDefault(category, 1.0);
 
-        MarketCategory category = (rule != null && rule.category() != null) ? rule.category() : inferCategory(sample);
         long min = rule != null ? rule.min() : 1L;
         long max = rule != null ? rule.max() : 0L;
         return new PriceEntry(Math.max(1L, Math.round(base)), min, max, category);
@@ -225,10 +241,18 @@ public final class PriceCatalog {
 
     // ------------------------------------------------------------------ JSON parsing
 
-    private static void parse(JsonObject root) {
-        double global = root.has("globalMultiplier") ? clampMult(root.get("globalMultiplier").getAsDouble()) : 1.0;
+    private static void parse(
+            JsonObject root,
+            MarketCategory category,
+            Map<ResourceLocation, Rule> items,
+            Map<TagKey<Item>, Rule> tags,
+            Map<String, Double> namespaces,
+            Map<MarketCategory, Double> categories
+    ) {
+        if (root.has("categoryMultiplier")) {
+            categories.put(category, clampMult(root.get("categoryMultiplier").getAsDouble()));
+        }
 
-        Map<ResourceLocation, Rule> items = new HashMap<>();
         forEachObject(root, "items", (key, obj) -> {
             ResourceLocation id = ResourceLocation.tryParse(key);
             if (id == null) {
@@ -236,11 +260,11 @@ public final class PriceCatalog {
                 return;
             }
             // Rules for mods that aren't installed are normal in modpacks, so no warning here
-            items.put(id, parseRule(obj));
+            if (items.putIfAbsent(id, parseRule(obj, category)) != null) {
+                EmeraldTycoonMain.LOGGER.warn("'{}' is priced in more than one file; keeping the first", key);
+            }
         });
 
-        // LinkedHashMap on purpose: first matching tag wins, so file order matters
-        Map<TagKey<Item>, Rule> tags = new LinkedHashMap<>();
         forEachObject(root, "tags", (key, obj) -> {
             String raw = key.startsWith("#") ? key.substring(1) : key;
             ResourceLocation id = ResourceLocation.tryParse(raw);
@@ -248,27 +272,21 @@ public final class PriceCatalog {
                 EmeraldTycoonMain.LOGGER.warn("Invalid tag '{}' in custom_prices.json", key);
                 return;
             }
-            tags.put(TagKey.create(Registries.ITEM, id), parseRule(obj));
+            tags.putIfAbsent(TagKey.create(Registries.ITEM, id), parseRule(obj, category));
         });
 
-        Map<String, Double> namespaces = new HashMap<>();
         if (root.has("namespaces") && root.get("namespaces").isJsonObject()) {
             for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("namespaces").entrySet()) {
                 try {
-                    namespaces.put(e.getKey(), clampMult(e.getValue().getAsDouble()));
+                    namespaces.put(category.name() + ":" + e.getKey(), clampMult(e.getValue().getAsDouble()));
                 } catch (RuntimeException ex) {
                     EmeraldTycoonMain.LOGGER.warn("Bad namespace multiplier '{}'", e.getKey());
                 }
             }
         }
-
-        itemRules = Map.copyOf(items);
-        tagRules = Collections.unmodifiableMap(tags);
-        namespaceMultipliers = Map.copyOf(namespaces);
-        globalMultiplier = global;
     }
 
-    private static Rule parseRule(JsonObject o) {
+    private static Rule parseRule(JsonObject o, MarketCategory category) {
         long base = -1L;
         if (o.has("baseFragments")) {
             base = Math.max(1L, o.get("baseFragments").getAsLong());
@@ -278,7 +296,6 @@ public final class PriceCatalog {
         double multiplier = o.has("multiplier") ? clampMult(o.get("multiplier").getAsDouble()) : 1.0;
         long min = readFragments(o, "minFragments", "minEmeralds", 1L);
         long max = readFragments(o, "maxFragments", "maxEmeralds", 0L);
-        MarketCategory category = o.has("category") ? parseCategory(o.get("category").getAsString()) : null;
         return new Rule(base, multiplier, Math.max(1L, min), Math.max(0L, max), category);
     }
 
@@ -290,16 +307,6 @@ public final class PriceCatalog {
             return Math.round(o.get(emeraldKey).getAsDouble() * CurrencyMath.FRAGMENTS_PER_EMERALD);
         }
         return fallback;
-    }
-
-    @Nullable
-    private static MarketCategory parseCategory(String raw) {
-        try {
-            return MarketCategory.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            EmeraldTycoonMain.LOGGER.warn("Unknown market category '{}' in custom_prices.json", raw);
-            return null;
-        }
     }
 
     private static double clampMult(double v) {
@@ -323,14 +330,14 @@ public final class PriceCatalog {
         }
     }
 
-    private static void copyDefault(Path target) throws IOException {
-        try (InputStream in = PriceCatalog.class.getResourceAsStream(DEFAULT_RESOURCE)) {
+    private static void copyDefault(String name, Path target) throws IOException {
+        try (InputStream in = PriceCatalog.class.getResourceAsStream(DEFAULT_DIR + name)) {
             if (in != null) {
                 Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
                 return;
             }
         }
-        EmeraldTycoonMain.LOGGER.warn("Default price resource {} missing; writing an empty config.", DEFAULT_RESOURCE);
+        EmeraldTycoonMain.LOGGER.warn("Default price resource {} missing; writing an empty config.", name);
         Files.writeString(target, EMPTY_CONFIG, StandardCharsets.UTF_8);
     }
 }
