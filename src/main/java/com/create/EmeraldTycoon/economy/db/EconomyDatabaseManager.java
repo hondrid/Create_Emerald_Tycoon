@@ -139,6 +139,45 @@ public final class EconomyDatabaseManager {
             return List.of();
         }
     }
+
+    /** Writes buffered villager diary lines (see VillagerLog). */
+    public static synchronized void appendLog(List<com.create.EmeraldTycoon.economy.VillagerLog.Entry> entries) {
+        EconomyDatabase db = instance;
+        if (db == null || entries.isEmpty()) {
+            return;
+        }
+        try {
+            db.appendLog(entries);
+        } catch (SQLException e) {
+            LOGGER.error("Failed writing villager diary", e);
+        }
+    }
+
+    /** Newest first. */
+    public static synchronized List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> getVillagerLog(UUID villagerId, int limit) {
+        EconomyDatabase db = instance;
+        if (db == null || villagerId == null) {
+            return List.of();
+        }
+        try {
+            return db.loadLog(villagerId, limit);
+        } catch (SQLException e) {
+            LOGGER.error("Failed reading diary for villager {}", villagerId, e);
+            return List.of();
+        }
+    }
+
+    public static synchronized void saveJobAssignment(UUID villageId, UUID villagerId, @Nullable ResourceLocation itemId) {
+        EconomyDatabase db = instance;
+        if (db == null || villageId == null || villagerId == null) {
+            return;
+        }
+        try {
+            db.setJobAssignment(villageId, villagerId, itemId);
+        } catch (SQLException e) {
+            LOGGER.error("Failed saving job assignment for villager {}", villagerId, e);
+        }
+    }
     
     public static EconomyDatabase get() {
 		return instance;
@@ -155,6 +194,7 @@ public final class EconomyDatabaseManager {
         if (overworld != null) {
             VillageEconomySaveData data = VillageEconomySaveData.get(overworld);
             data.flushDirtyEconomies();
+            com.create.EmeraldTycoon.economy.VillagerLog.flush();
             data.setDirty();
         }
     }
@@ -178,6 +218,7 @@ public final class EconomyDatabaseManager {
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (server.getTickCount() % FLUSH_INTERVAL_TICKS != 0) return;
+        com.create.EmeraldTycoon.economy.VillagerLog.flush();
         ServerLevel overworld = server.getLevel(Level.OVERWORLD);
         if (overworld != null) {
             VillageEconomySaveData.get(overworld).flushDirtyEconomies();

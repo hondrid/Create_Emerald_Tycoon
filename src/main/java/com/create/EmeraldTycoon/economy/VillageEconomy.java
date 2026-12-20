@@ -61,6 +61,7 @@ public class VillageEconomy {
     private long emeraldFragments;
     private final Map<ResourceLocation, Integer> itemStock = new HashMap<>();
     private final Set<ResourceLocation> dirtyItems = new HashSet<>();
+    private final Map<UUID, ResourceLocation> jobAssignments = new HashMap<>();
     private float comfortMultiplier = 1.0f;
     private MoodState moodState = MoodState.NORMAL;
     private int lastUpdatedDay;
@@ -119,6 +120,7 @@ public class VillageEconomy {
                     state.bedCount()
             );
             economy.itemStock.putAll(db.loadItems(villageId));
+            economy.jobAssignments.putAll(db.loadJobAssignments(villageId));
             return economy;
         } catch (Exception ignored) {
             return null;
@@ -183,6 +185,22 @@ public class VillageEconomy {
 
     public Map<ResourceLocation, Integer> getAllItemStock() {
         return Collections.unmodifiableMap(itemStock);
+    }
+
+    /** What this villager was told to produce each day, or null for the random pick. */
+    @Nullable
+    public ResourceLocation getJobAssignment(UUID villagerId) {
+        return jobAssignments.get(villagerId);
+    }
+
+    /** Stores the choice right away; null goes back to a random pick. */
+    public void setJobAssignment(UUID villagerId, @Nullable ResourceLocation itemId) {
+        if (itemId == null) {
+            jobAssignments.remove(villagerId);
+        } else {
+            jobAssignments.put(villagerId, itemId);
+        }
+        EconomyDatabaseManager.saveJobAssignment(villageId, villagerId, itemId);
     }
 
     public float getComfortMultiplier() {

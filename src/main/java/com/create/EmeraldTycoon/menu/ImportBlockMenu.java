@@ -16,7 +16,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.items.SlotItemHandler;
 
-public class InputBlockMenu extends AbstractContainerMenu {
+public class ImportBlockMenu extends AbstractContainerMenu {
     private static final int COINS = CoinInventory.SLOTS;
 
     private final BlockPos pos;
@@ -25,12 +25,12 @@ public class InputBlockMenu extends AbstractContainerMenu {
     private final ContainerData data = new SimpleContainerData(1);
     private int ticks = 0;
 
-    public InputBlockMenu(int id, Inventory inv, FriendlyByteBuf buf) {
+    public ImportBlockMenu(int id, Inventory inv, FriendlyByteBuf buf) {
         this(id, inv, buf.readBlockPos());
     }
 
-    public InputBlockMenu(int id, Inventory inv, BlockPos pos) {
-        super(ModMenuTypes.INPUT_BLOCK_MENU.get(), id);
+    public ImportBlockMenu(int id, Inventory inv, BlockPos pos) {
+        super(ModMenuTypes.IMPORT_BLOCK_MENU.get(), id);
         this.pos = pos;
         this.player = inv.player;
         this.blockEntity = !inv.player.level().isClientSide

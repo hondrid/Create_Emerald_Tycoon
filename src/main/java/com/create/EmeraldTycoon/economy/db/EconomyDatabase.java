@@ -228,6 +228,27 @@ public final class EconomyDatabase implements AutoCloseable {
             st.execute("CREATE INDEX IF NOT EXISTS idx_village_villagers_village ON village_villagers(village_id);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_villager ON villager_trades(villager_uuid);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_village ON villager_trades(village_id);");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS villager_log (
+                    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                    villager_uuid  TEXT NOT NULL,
+                    village_id     TEXT NOT NULL,
+                    day            INTEGER NOT NULL DEFAULT 0,
+                    message        TEXT NOT NULL
+                );
+            """);
+            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_log_villager ON villager_log(villager_uuid, id);");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_log_village ON villager_log(village_id);");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS villager_jobs (
+                    villager_uuid  TEXT PRIMARY KEY,
+                    village_id     TEXT NOT NULL,
+                    item_id        TEXT NOT NULL
+                );
+            """);
+            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_jobs_village ON villager_jobs(village_id);");
         }
 
         migrateVillageStateColumnsIfNeeded();
@@ -303,6 +324,14 @@ public final class EconomyDatabase implements AutoCloseable {
             try (PreparedStatement psItems = conn.prepareStatement(deleteItemsSql)) {
                 psItems.setString(1, villageId.toString());
                 psItems.executeUpdate();
+            }
+            try (PreparedStatement psLog = conn.prepareStatement("DELETE FROM villager_log WHERE village_id = ?;")) {
+                psLog.setString(1, villageId.toString());
+                psLog.executeUpdate();
+            }
+            try (PreparedStatement psJobs = conn.prepareStatement("DELETE FROM villager_jobs WHERE village_id = ?;")) {
+                psJobs.setString(1, villageId.toString());
+                psJobs.executeUpdate();
             }
             int removed;
             try (PreparedStatement psState = conn.prepareStatement(deleteStateSql)) {
@@ -540,6 +569,105 @@ public final class EconomyDatabase implements AutoCloseable {
             }
         }
         return result;
+    }
+
+    private static final int LOG_KEEP = 60;
+
+    /** Appends diary lines in one transaction and trims each villager to their newest LOG_KEEP lines. */
+    public synchronized void appendLog(List<com.create.EmeraldTycoon.economy.VillagerLog.Entry> entries) throws SQLException {
+        if (entries.isEmpty()) {
+            return;
+        }
+        String insertSql = "INSERT INTO villager_log (villager_uuid, village_id, day, message) VALUES (?, ?, ?, ?);";
+        String pruneSql = """
+                DELETE FROM villager_log
+                WHERE villager_uuid = ?
+                  AND id NOT IN (SELECT id FROM villager_log WHERE villager_uuid = ? ORDER BY id DESC LIMIT ?);
+                """;
+        boolean prevAutoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try (PreparedStatement insert = conn.prepareStatement(insertSql);
+             PreparedStatement prune = conn.prepareStatement(pruneSql)) {
+            Set<UUID> touched = new HashSet<>();
+            for (com.create.EmeraldTycoon.economy.VillagerLog.Entry e : entries) {
+                insert.setString(1, e.villagerId().toString());
+                insert.setString(2, e.villageId().toString());
+                insert.setInt(3, e.day());
+                insert.setString(4, e.text());
+                insert.addBatch();
+                touched.add(e.villagerId());
+            }
+            insert.executeBatch();
+            for (UUID id : touched) {
+                prune.setString(1, id.toString());
+                prune.setString(2, id.toString());
+                prune.setInt(3, LOG_KEEP);
+                prune.addBatch();
+            }
+            prune.executeBatch();
+            conn.commit();
+        } catch (SQLException ex) {
+            conn.rollback();
+            throw ex;
+        } finally {
+            conn.setAutoCommit(prevAutoCommit);
+        }
+    }
+
+    /** Newest first. */
+    public synchronized List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> loadLog(UUID villagerId, int limit) throws SQLException {
+        List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> out = new ArrayList<>();
+        String sql = "SELECT day, message FROM villager_log WHERE villager_uuid = ? ORDER BY id DESC LIMIT ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villagerId.toString());
+            ps.setInt(2, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine(rs.getInt("day"), rs.getString("message")));
+                }
+            }
+        }
+        return out;
+    }
+
+    public synchronized Map<UUID, ResourceLocation> loadJobAssignments(UUID villageId) throws SQLException {
+        Map<UUID, ResourceLocation> out = new HashMap<>();
+        String sql = "SELECT villager_uuid, item_id FROM villager_jobs WHERE village_id = ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villageId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ResourceLocation item = ResourceLocation.tryParse(rs.getString("item_id"));
+                    if (item != null) {
+                        out.put(UUID.fromString(rs.getString("villager_uuid")), item);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Saves one villager's production choice; a null item removes it (random pick again). */
+    public synchronized void setJobAssignment(UUID villageId, UUID villagerId, @Nullable ResourceLocation itemId) throws SQLException {
+        if (itemId == null) {
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_jobs WHERE villager_uuid = ?;")) {
+                ps.setString(1, villagerId.toString());
+                ps.executeUpdate();
+            }
+            return;
+        }
+        String sql = """
+                INSERT INTO villager_jobs (villager_uuid, village_id, item_id) VALUES (?, ?, ?)
+                ON CONFLICT(villager_uuid) DO UPDATE SET
+                    village_id = excluded.village_id,
+                    item_id    = excluded.item_id;
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villagerId.toString());
+            ps.setString(2, villageId.toString());
+            ps.setString(3, itemId.toString());
+            ps.executeUpdate();
+        }
     }
 
     public synchronized Map<ResourceLocation, Integer> loadItems(UUID villageId) throws SQLException {

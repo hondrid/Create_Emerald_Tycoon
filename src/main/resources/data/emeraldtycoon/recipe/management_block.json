@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "EBE",
+    "PMP",
+    "PPP"
+  ],
+  "key": {
+    "E": { "item": "minecraft:emerald" },
+    "B": { "item": "minecraft:book" },
+    "P": { "tag": "minecraft:planks" },
+    "M": { "item": "emeraldtycoon:general_market" }
+  },
+  "result": {
+    "id": "emeraldtycoon:management_block",
+    "count": 1
+  }
+}

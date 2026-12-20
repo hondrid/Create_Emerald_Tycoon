@@ -1,16 +1,17 @@
 package com.create.EmeraldTycoon.client.screen;
 
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
-import com.create.EmeraldTycoon.menu.InputBlockMenu;
+import com.create.EmeraldTycoon.menu.ImportBlockMenu;
+
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 
-public class InputBlockScreen extends AbstractContainerScreen<InputBlockMenu> {
+public class ImportBlockScreen extends AbstractContainerScreen<ImportBlockMenu> {
 
-    public InputBlockScreen(InputBlockMenu menu, Inventory inventory, Component title) {
+    public ImportBlockScreen(ImportBlockMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = 176;
         this.imageHeight = 166;

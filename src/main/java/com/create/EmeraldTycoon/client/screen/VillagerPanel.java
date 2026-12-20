@@ -2,7 +2,7 @@ package com.create.EmeraldTycoon.client.screen;
 
 import com.create.EmeraldTycoon.economy.VillagerRoster.OfferInfo;
 import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.menu.ManagementMenu;
 import com.create.EmeraldTycoon.network.FulfillTradePayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
@@ -39,7 +39,7 @@ final class VillagerPanel {
     private static final int HEADER_H = 40;
 
     private final Font font;
-    private final GeneralMarketMenu menu;
+    private final ManagementMenu menu;
     private final Inventory inventory;
 
     @Nullable
@@ -55,7 +55,7 @@ final class VillagerPanel {
     @Nullable
     private OfferInfo hoverOffer;
 
-    VillagerPanel(Font font, GeneralMarketMenu menu, Inventory inventory) {
+    VillagerPanel(Font font, ManagementMenu menu, Inventory inventory) {
         this.font = font;
         this.menu = menu;
         this.inventory = inventory;

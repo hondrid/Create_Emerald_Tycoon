@@ -2,7 +2,7 @@ package com.create.EmeraldTycoon.block;
 
 import com.create.EmeraldTycoon.block.entity.ImportBlockEntity;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
-import com.create.EmeraldTycoon.menu.InputBlockMenu;
+import com.create.EmeraldTycoon.menu.ImportBlockMenu;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.ChatFormatting;
@@ -105,8 +105,8 @@ public class ImportBlock extends BaseEntityBlock {
             BlockPos at = pos.immutable();
             serverPlayer.openMenu(
                     new SimpleMenuProvider(
-                            (id, inventory, p) -> new InputBlockMenu(id, inventory, at),
-                            Component.translatable("block.emeraldtycoon.input_block")),
+                            (id, inventory, p) -> new ImportBlockMenu(id, inventory, at),
+                            Component.translatable("block.emeraldtycoon.import_block")),
                     buf -> buf.writeBlockPos(at));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

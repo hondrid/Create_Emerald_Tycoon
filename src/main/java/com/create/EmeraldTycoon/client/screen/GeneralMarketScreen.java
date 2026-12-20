@@ -29,7 +29,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
 
     private enum Tab {
         MARKET(GeneralMarketMenu.TAB_MARKET),
-        TRADES(GeneralMarketMenu.TAB_TRADES),
         STATS(GeneralMarketMenu.TAB_STATS),
         DENOM(GeneralMarketMenu.TAB_DENOM);
 
@@ -63,7 +62,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     private Tab activeTab = Tab.MARKET;
 
     private Button marketTabButton;
-    private Button tradesTabButton;
     private Button statsTabButton;
     private Button denomTabButton;
 
@@ -81,8 +79,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
 
     private long lastQuoteRequestMs = 0L;
 
-    private VillagerPanel tradesPanel;
-    private int tradesRefreshTicks = 0;
+    private int refreshTicks = 0;
 
     public GeneralMarketScreen(GeneralMarketMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -111,27 +108,17 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                         .build()
         );
 
-        this.tradesTabButton = this.addRenderableWidget(
-                Button.builder(Component.literal("Trades"), btn -> selectTab(Tab.TRADES))
-                        .bounds(startX + (btnW + gap), tabY, btnW, 14)
-                        .build()
-        );
-
         this.statsTabButton = this.addRenderableWidget(
                 Button.builder(Component.literal("Stats"), btn -> selectTab(Tab.STATS))
-                        .bounds(startX + (btnW + gap) * 2, tabY, btnW, 14)
+                        .bounds(startX + (btnW + gap), tabY, btnW, 14)
                         .build()
         );
 
         this.denomTabButton = this.addRenderableWidget(
                 Button.builder(Component.literal("Denom"), btn -> selectTab(Tab.DENOM))
-                        .bounds(startX + (btnW + gap) * 3, tabY, btnW, 14)
+                        .bounds(startX + (btnW + gap) * 2, tabY, btnW, 14)
                         .build()
         );
-
-        if (this.tradesPanel == null) {
-            this.tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
-        }
 
         applyTabButtonState();
     }
@@ -165,9 +152,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
 
         if (this.marketTabButton != null) {
             this.marketTabButton.active = (this.activeTab != Tab.MARKET);
-        }
-        if (this.tradesTabButton != null) {
-            this.tradesTabButton.active = (this.activeTab != Tab.TRADES);
         }
         if (this.statsTabButton != null) {
             this.statsTabButton.active = (this.activeTab != Tab.STATS);
@@ -242,30 +226,21 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
             guiGraphics.drawString(this.font, fittedStatus, x + 12, y + 36, statusColor, false);
         }
 
-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null) {
-            this.tradesPanel.render(guiGraphics, this.leftPos + 12, this.topPos + 46, this.imageWidth - 24, 168, mouseX, mouseY);
-            this.tradesPanel.renderTooltip(guiGraphics, mouseX, mouseY);
-        }
-
         if (this.activeTab == Tab.MARKET) {
             renderMarketDualGrids(guiGraphics, x, y);
         } else if (this.activeTab == Tab.STATS) {
             renderScrollableStatsBox(guiGraphics);
         }
 
-        // Player inventory + hotbar (hidden on the Villager / Trades tab)
-        if (this.activeTab != Tab.TRADES) {
-            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
-            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
-        }
+        // Player inventory + hotbar
+        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
+        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
     }
 
     @Override
     protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
         guiGraphics.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, 0x404040, false);
-        if (this.activeTab != Tab.TRADES) {
-            guiGraphics.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0x404040, false);
-        }
+        guiGraphics.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0x404040, false);
     }
 
     private void renderMarketDualGrids(GuiGraphics guiGraphics, int x, int y) {
@@ -547,9 +522,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 return true;
             }
         }
-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseScrolled(mouseX, mouseY, scrollY)) {
-            return true;
-        }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
@@ -589,9 +561,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 updateHorizontalScrollFromMouseX(mouseX, maxHScroll, textAreaW);
                 return true;
             }
-        }
-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseClicked(mouseX, mouseY, button)) {
-            return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
@@ -750,7 +719,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
         super.render(guiGraphics, mouseX, mouseY, partialTick);
         renderMarketPriceLabels(guiGraphics);
 
-        if (this.activeTab!=Tab.TRADES && this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
+        if (this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
             int hx = this.leftPos + this.hoveredSlot.x;
             int hy = this.topPos + this.hoveredSlot.y;
             guiGraphics.fill(hx, hy, hx + 16, hy + 16, SLOT_HOVER);
@@ -807,8 +776,8 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
     @Override
     protected void containerTick() {
         super.containerTick();
-        if ((this.activeTab == Tab.TRADES || this.activeTab == Tab.STATS) && ++this.tradesRefreshTicks >= 20) {
-            this.tradesRefreshTicks = 0;
+        if (this.activeTab == Tab.STATS && ++this.refreshTicks >= 20) {
+            this.refreshTicks = 0;
             PacketDistributor.sendToServer(new GeneralMarketActionPayload(
                     menu.getMarketPos(),
                     GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
@@ -826,34 +795,6 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 GeneralMarketActionPayload.ActionType.REFRESH_SYNC,
                 0
         ));
-    }
-    
-    private boolean isPlayerSlotHidden(Slot slot) {
-        return this.activeTab == Tab.TRADES && slot.container == this.playerInventory;
-    }
-
-    @Override
-    protected void renderSlot(GuiGraphics guiGraphics, Slot slot) {
-        if (isPlayerSlotHidden(slot)) {
-            return;
-        }
-        super.renderSlot(guiGraphics, slot);
-    }
-
-    @Override
-    protected boolean isHovering(int x, int y, int width, int height, double mouseX, double mouseY) {
-        if (this.activeTab == Tab.TRADES && y >= GeneralMarketMenu.PLAYER_INV_Y) {
-            return false;
-        }
-        return super.isHovering(x, y, width, height, mouseX, mouseY);
-    }
-
-    @Override
-    protected void slotClicked(Slot slot, int slotId, int mouseButton, net.minecraft.world.inventory.ClickType type) {
-        if (slot != null && isPlayerSlotHidden(slot)) {
-            return;
-        }
-        super.slotClicked(slot, slotId, mouseButton, type);
     }
     
     private static String compactCountLabel(long count) {

@@ -88,6 +88,8 @@ public final class TradeFulfillment {
         villager.playSound(SoundEvents.VILLAGER_YES, 1.0f, villager.getVoicePitch());
         if (economy != null) {
             VillageEconomySaveData.get(level).markEconomyDirty();
+            VillagerLog.add(economy.getVillageId(), villagerId, (int) (level.getDayTime() / 24000L),
+                    "Traded with " + player.getGameProfile().getName() + " (x" + done + ").");
         }
 
         int gained = villager.getVillagerXp() - xpBefore;

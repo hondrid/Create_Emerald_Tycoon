@@ -84,12 +84,15 @@ public final class VillageMarketUpdater {
                 int days = Math.min(elapsedDays, EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get());
                 List<Villager> workers = VillagerRoster.nearby(level, marketPos);
                 for (int d = 0; d < days; d++) {
-                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults);
+                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults, currentDay - days + d + 1);
                 }
             }
             economy.setLastUpdatedDay(currentDay);
 
             VillageEconomy.MoodState mood = refreshComfortAndMood(level, economy);
+            if (dayPassed) {
+                VillagerLog.recordVillageMood(level, marketPos, economy, mood, currentDay);
+            }
             if (dayPassed && mood == VillageEconomy.MoodState.VIOLENT_RIOT
                     && EmeraldTycoonConfig.VIOLENT_RIOT_EFFECTS.get()) {
                 applyViolentRiotEffects(level, marketPos, villagers);

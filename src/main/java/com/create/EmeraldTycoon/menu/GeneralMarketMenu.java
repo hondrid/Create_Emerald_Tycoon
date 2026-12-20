@@ -10,10 +10,8 @@ import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
 import com.create.EmeraldTycoon.economy.VillageNeeds;
-import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload;
 import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload.SlotPrice;
-import com.create.EmeraldTycoon.network.VillagerListPayload;
 import com.create.EmeraldTycoon.registry.ModBlocks;
 import com.create.EmeraldTycoon.registry.ModItems;
 import com.create.EmeraldTycoon.registry.ModMenuTypes;
@@ -49,11 +47,10 @@ import java.util.Map;
 
 public class GeneralMarketMenu extends AbstractContainerMenu {
 
-    // 4-Tab indices: Market, Trades, Stats, Denom
+    // 3-Tab indices: Market, Stats, Denom (Trades moved to ManagementMenu)
     public static final int TAB_MARKET = 0;
-    public static final int TAB_TRADES = 1;
-    public static final int TAB_STATS = 2;
-    public static final int TAB_DENOM = 3;
+    public static final int TAB_STATS = 1;
+    public static final int TAB_DENOM = 2;
 
     public static final int GRID_COLS = 9;
     public static final int GRID_ROWS = 2;
@@ -79,7 +76,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 
     private final List<MarketEntry> sellingCatalog = new ArrayList<>();
     private final List<MarketEntry> buyingCatalog = new ArrayList<>();
-    private List<VillagerRoster.VillagerInfo> roster = List.of();
 
     // Maps visible viewport index (0..17) -> unit price in fragments & exact DB stock count
     private final Map<Integer, Long> sellingUnitPrices = new LinkedHashMap<>();
@@ -721,10 +717,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 		collectSlotPrices(),
 		collectSellQuotes(player, economy, biomeMults, census),
 		status));
-		
-		if (activeTab == TAB_TRADES && economy != null && player.level() instanceof ServerLevel sl) {
-			PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, VillagerRoster.build(sl, marketPos)));
-		}
 	}
 	
 	private List<GeneralMarketSyncPayload.SlotPrice> collectSlotPrices() {
@@ -770,7 +762,6 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
 	public void applyClientSync(GeneralMarketSyncPayload p) {
 		this.activeTab = Mth.clamp(p.activeTab(), TAB_MARKET, TAB_DENOM);
 		this.marketSlotsActive = (this.activeTab == TAB_MARKET);
-		this.playerSlotsActive = (this.activeTab != TAB_TRADES);
 		
 		this.villageName = p.villageName();
 		this.villageFragments = p.emeraldFragments();
@@ -940,18 +931,9 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         return this.playerSlotsActive;
     }
 
-    public List<VillagerRoster.VillagerInfo> getRoster() {
-        return this.roster;
-    }
-
-    public void setRoster(List<VillagerRoster.VillagerInfo> roster) {
-        this.roster = roster != null ? List.copyOf(roster) : List.of();
-    }
-
     public void setActiveTab(int activeTab) {
         this.activeTab = Mth.clamp(activeTab, TAB_MARKET, TAB_DENOM);
         this.marketSlotsActive = (this.activeTab == TAB_MARKET);
-        this.playerSlotsActive = (this.activeTab != TAB_TRADES);
     }
 
     public static long fallbackBasePrice(Item item) {

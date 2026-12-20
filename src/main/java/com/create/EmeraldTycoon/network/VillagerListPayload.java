@@ -3,7 +3,7 @@ package com.create.EmeraldTycoon.network;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.VillagerRoster.OfferInfo;
 import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.menu.ManagementMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -98,7 +98,7 @@ public record VillagerListPayload(BlockPos marketPos, List<VillagerInfo> village
     public static void handleClient(VillagerListPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (context.player() != null
-                    && context.player().containerMenu instanceof GeneralMarketMenu menu
+                    && context.player().containerMenu instanceof ManagementMenu menu
                     && menu.getMarketPos().equals(payload.marketPos)) {
                 menu.setRoster(payload.villagers);
             }

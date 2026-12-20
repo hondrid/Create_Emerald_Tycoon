@@ -9,7 +9,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
 public final class ModNetworking {
     // Bump whenever a payload's wire format changes
-    private static final String PROTOCOL_VERSION = "2";
+    private static final String PROTOCOL_VERSION = "3";
 
     private ModNetworking() {}
 
@@ -54,6 +54,18 @@ public final class ModNetworking {
                 DenominationTransactionPayload::handleServer
                 );
 
+        registrar.playToServer(
+                ManagementActionPayload.TYPE,
+                ManagementActionPayload.STREAM_CODEC,
+                ManagementActionPayload::handleServer
+        );
+
+        registrar.playToServer(
+                SetJobPayload.TYPE,
+                SetJobPayload.STREAM_CODEC,
+                SetJobPayload::handleServer
+        );
+
         // ---- server -> client
         registrar.playToClient(
         		GeneralMarketSyncPayload.TYPE,
@@ -72,5 +84,23 @@ public final class ModNetworking {
         		BalanceSyncPayload.STREAM_CODEC,
                 BalanceSyncPayload::handleClient
                 );
+
+        registrar.playToClient(
+                ManagementSyncPayload.TYPE,
+                ManagementSyncPayload.STREAM_CODEC,
+                ManagementSyncPayload::handleClient
+        );
+
+        registrar.playToClient(
+                VillagerProfilePayload.TYPE,
+                VillagerProfilePayload.STREAM_CODEC,
+                VillagerProfilePayload::handleClient
+        );
+
+        registrar.playToClient(
+                JobsPayload.TYPE,
+                JobsPayload.STREAM_CODEC,
+                JobsPayload::handleClient
+        );
     }
 }

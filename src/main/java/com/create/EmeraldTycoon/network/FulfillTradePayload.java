@@ -4,7 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
 import com.create.EmeraldTycoon.economy.TradeFulfillment;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
+import com.create.EmeraldTycoon.menu.ManagementMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -54,16 +54,17 @@ public record FulfillTradePayload(
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
-            if (!(player.containerMenu instanceof GeneralMarketMenu menu)
+            if (!(player.containerMenu instanceof ManagementMenu menu)
                     || !menu.getMarketPos().equals(payload.marketPos)
-                    || menu.getActiveTab() != GeneralMarketMenu.TAB_TRADES) {
+                    || menu.getActiveTab() != ManagementMenu.TAB_TRADES
+                    || !menu.stillValid(player)) {
                 return;
             }
             if (!(player.level() instanceof ServerLevel level)) {
                 return;
             }
             BlockPos pos = payload.marketPos.immutable();
-            if (!level.isLoaded(pos) || player.blockPosition().distSqr(pos) > 64.0) {
+            if (!level.isLoaded(pos)) {
                 return;
             }
             if (!(level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE)) {

@@ -1,0 +1,2781 @@
+diff --git a/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java b/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
+--- a/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
++++ b/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
+@@ -6,4 +6,5 @@
+ import com.create.EmeraldTycoon.block.GeneralMarketBlock;
+ import com.create.EmeraldTycoon.block.ImportBlock;
++import com.create.EmeraldTycoon.block.ManagementBlock;
+ import net.minecraft.world.item.BlockItem;
+ import net.minecraft.world.item.Item;
+@@ -50,6 +51,15 @@
+                     .strength(3.0f, 6.0f)
+                     .sound(SoundType.METAL))
+     );
++
++    public static final DeferredBlock<ManagementBlock> MANAGEMENT_BLOCK = registerBlockWithItem(
++            "management_block",
++            props -> new ManagementBlock(props
++                    .mapColor(MapColor.WOOD)
++                    .instrument(NoteBlockInstrument.BASS)
++                    .strength(2.5f, 6.0f)
++                    .sound(SoundType.WOOD))
++    );
+ 
+     private ModBlocks() {}
+ 
+diff --git a/src/main/java/com/create/EmeraldTycoon/registry/ModMenuTypes.java b/src/main/java/com/create/EmeraldTycoon/registry/ModMenuTypes.java
+--- a/src/main/java/com/create/EmeraldTycoon/registry/ModMenuTypes.java
++++ b/src/main/java/com/create/EmeraldTycoon/registry/ModMenuTypes.java
+@@ -5,6 +5,7 @@
+ import com.create.EmeraldTycoon.menu.ExportBlockMenu;
+ import com.create.EmeraldTycoon.menu.InputBlockMenu;
+ import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
+ 
+ import net.minecraft.core.registries.Registries;
+ import net.minecraft.world.inventory.MenuType;
+@@ -38,5 +39,9 @@
+             MENU_TYPES.register("export_block_menu",
+                     () -> IMenuTypeExtension.create(ExportBlockMenu::new));
++
++    public static final DeferredHolder<MenuType<?>, MenuType<ManagementMenu>> MANAGEMENT_MENU =
++            MENU_TYPES.register("management_menu",
++                    () -> IMenuTypeExtension.create(ManagementMenu::new));
+ 
+     private ModMenuTypes() {}
+ 
+diff --git a/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java b/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
+--- a/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
++++ b/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
+@@ -52,6 +52,7 @@
+             event.accept(ModBlocks.GENERAL_MARKET_BLOCK);
+             event.accept(ModBlocks.IMPORT_BLOCK);
+             event.accept(ModBlocks.EXPORT_BLOCK);
++            event.accept(ModBlocks.MANAGEMENT_BLOCK);
+         } else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+             event.accept(ModItems.EMERALD_FRAGMENT);
+             event.accept(ModItems.ENCHANTED_EMERALD_BLOCK);
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/ClientModEvents.java b/src/main/java/com/create/EmeraldTycoon/client/ClientModEvents.java
+--- a/src/main/java/com/create/EmeraldTycoon/client/ClientModEvents.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/ClientModEvents.java
+@@ -33,5 +33,6 @@
+                 (DenominationsMenu menu, Inventory inv, Component title) -> new DenominationsScreen(menu, inv, title)
+         );
+         event.register(ModMenuTypes.INPUT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.InputBlockScreen::new);
+         event.register(ModMenuTypes.EXPORT_BLOCK_MENU.get(), com.create.EmeraldTycoon.client.screen.ExportBlockScreen::new);
++        event.register(ModMenuTypes.MANAGEMENT_MENU.get(), com.create.EmeraldTycoon.client.screen.ManagementScreen::new);
+     }
+diff --git a/src/main/resources/assets/emeraldtycoon/lang/en_us.json b/src/main/resources/assets/emeraldtycoon/lang/en_us.json
+--- a/src/main/resources/assets/emeraldtycoon/lang/en_us.json
++++ b/src/main/resources/assets/emeraldtycoon/lang/en_us.json
+@@ -1,4 +1,5 @@
+ {
++  "block.emeraldtycoon.management_block": "Village Management Block",
+   "item.emeraldtycoon.emerald_fragment": "Emerald Fragment",
+   "item.emeraldtycoon.enchanted_emerald_block": "Enchanted Emerald Block",
+   "item.emeraldtycoon.compressed_emerald_block": "Compressed Emerald Block",
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+--- a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+@@ -11,5 +11,5 @@
+ public final class ModNetworking {
+     // Bump whenever a payload's wire format changes
+-    private static final String PROTOCOL_VERSION = "2";
++    private static final String PROTOCOL_VERSION = "3";
+ 
+     private ModNetworking() {}
+@@ -52,8 +52,20 @@
+         registrar.playToServer(
+         		DenominationTransactionPayload.TYPE,
+         		DenominationTransactionPayload.STREAM_CODEC,
+                 DenominationTransactionPayload::handleServer
+                 );
++
++        registrar.playToServer(
++                ManagementActionPayload.TYPE,
++                ManagementActionPayload.STREAM_CODEC,
++                ManagementActionPayload::handleServer
++        );
++
++        registrar.playToServer(
++                SetJobPayload.TYPE,
++                SetJobPayload.STREAM_CODEC,
++                SetJobPayload::handleServer
++        );
+ 
+         // ---- server -> client
+         registrar.playToClient(
+@@ -80,5 +92,23 @@
+         		BalanceSyncPayload.STREAM_CODEC,
+                 BalanceSyncPayload::handleClient
+                 );
++
++        registrar.playToClient(
++                ManagementSyncPayload.TYPE,
++                ManagementSyncPayload.STREAM_CODEC,
++                ManagementSyncPayload::handleClient
++        );
++
++        registrar.playToClient(
++                VillagerProfilePayload.TYPE,
++                VillagerProfilePayload.STREAM_CODEC,
++                VillagerProfilePayload::handleClient
++        );
++
++        registrar.playToClient(
++                JobsPayload.TYPE,
++                JobsPayload.STREAM_CODEC,
++                JobsPayload::handleClient
++        );
+     }
+ }
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/VillagerListPayload.java b/src/main/java/com/create/EmeraldTycoon/network/VillagerListPayload.java
+--- a/src/main/java/com/create/EmeraldTycoon/network/VillagerListPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/VillagerListPayload.java
+@@ -4,5 +4,5 @@
+ import com.create.EmeraldTycoon.economy.VillagerRoster.OfferInfo;
+ import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
+-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+@@ -70,7 +70,7 @@
+     public static void handleClient(VillagerListPayload payload, IPayloadContext context) {
+         context.enqueueWork(() -> {
+             if (context.player() != null
+-                    && context.player().containerMenu instanceof GeneralMarketMenu menu
++                    && context.player().containerMenu instanceof ManagementMenu menu
+                     && menu.getMarketPos().equals(payload.marketPos)) {
+                 menu.setRoster(payload.villagers);
+             }
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/FulfillTradePayload.java b/src/main/java/com/create/EmeraldTycoon/network/FulfillTradePayload.java
+--- a/src/main/java/com/create/EmeraldTycoon/network/FulfillTradePayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/FulfillTradePayload.java
+@@ -4,5 +4,5 @@
+ import com.create.EmeraldTycoon.economy.TradeFulfillment;
+ import com.create.EmeraldTycoon.economy.VillageEconomy;
+-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.FriendlyByteBuf;
+@@ -57,8 +57,9 @@
+                 return;
+             }
+-            if (!(player.containerMenu instanceof GeneralMarketMenu menu)
+-                    || !menu.getMarketPos().equals(payload.marketPos)
+-                    || menu.getActiveTab() != GeneralMarketMenu.TAB_TRADES) {
++            if (!(player.containerMenu instanceof ManagementMenu menu)
++                    || !menu.getMarketPos().equals(payload.marketPos)
++                    || menu.getActiveTab() != ManagementMenu.TAB_TRADES
++                    || !menu.stillValid(player)) {
+                 return;
+             }
+             if (!(player.level() instanceof ServerLevel level)) {
+@@ -66,5 +67,5 @@
+             BlockPos pos = payload.marketPos.immutable();
+-            if (!level.isLoaded(pos) || player.blockPosition().distSqr(pos) > 64.0) {
++            if (!level.isLoaded(pos)) {
+                 return;
+             }
+             if (!(level.getBlockEntity(pos) instanceof GeneralMarketBlockEntity marketBE)) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerPanel.java
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerPanel.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerPanel.java
+@@ -4,5 +4,5 @@
+ import com.create.EmeraldTycoon.economy.VillagerRoster.OfferInfo;
+ import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
+-import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
+ import com.create.EmeraldTycoon.network.FulfillTradePayload;
+ import net.minecraft.ChatFormatting;
+@@ -45,7 +45,7 @@
+     private static final int HEADER_H = 40;
+ 
+     private final Font font;
+-    private final GeneralMarketMenu menu;
++    private final ManagementMenu menu;
+     private final Inventory inventory;
+ 
+     @Nullable
+@@ -61,7 +61,7 @@
+     @Nullable
+     private OfferInfo hoverOffer;
+ 
+-    VillagerPanel(Font font, GeneralMarketMenu menu, Inventory inventory) {
++    VillagerPanel(Font font, ManagementMenu menu, Inventory inventory) {
+         this.font = font;
+         this.menu = menu;
+         this.inventory = inventory;
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java b/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
+@@ -78,6 +78,11 @@
+     public static List<Entry> producedBy(Villager villager) {
+         return unlocked(tableFor(villager).produces(), villager);
+     }
++
++    /** Everything the profession can ever produce, including tiers this villager has not reached yet. */
++    public static List<Entry> allProducedBy(Villager villager) {
++        return tableFor(villager).produces();
++    }
+ 
+     /** Vanilla: "farmer.json". Modded: "modid.profession.json". */
+     private static Table tableFor(Villager villager) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillageEconomy.java b/src/main/java/com/create/EmeraldTycoon/economy/VillageEconomy.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/VillageEconomy.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillageEconomy.java
+@@ -55,6 +55,7 @@
+     private long emeraldFragments;
+     private final Map<ResourceLocation, Integer> itemStock = new HashMap<>();
+     private final Set<ResourceLocation> dirtyItems = new HashSet<>();
++    private final Map<UUID, ResourceLocation> jobAssignments = new HashMap<>();
+     private float comfortMultiplier = 1.0f;
+     private MoodState moodState = MoodState.NORMAL;
+     private int lastUpdatedDay;
+@@ -112,6 +113,7 @@
+                     state.bedCount()
+             );
+             economy.itemStock.putAll(db.loadItems(villageId));
++            economy.jobAssignments.putAll(db.loadJobAssignments(villageId));
+             return economy;
+         } catch (Exception ignored) {
+             return null;
+@@ -170,6 +172,22 @@
+     public Map<ResourceLocation, Integer> getAllItemStock() {
+         return Collections.unmodifiableMap(itemStock);
+     }
++
++    /** What this villager was told to produce each day, or null for the random pick. */
++    @Nullable
++    public ResourceLocation getJobAssignment(UUID villagerId) {
++        return jobAssignments.get(villagerId);
++    }
++
++    /** Stores the choice right away; null goes back to a random pick. */
++    public void setJobAssignment(UUID villagerId, @Nullable ResourceLocation itemId) {
++        if (itemId == null) {
++            jobAssignments.remove(villagerId);
++        } else {
++            jobAssignments.put(villagerId, itemId);
++        }
++        EconomyDatabaseManager.saveJobAssignment(villageId, villagerId, itemId);
++    }
+ 
+     public float getComfortMultiplier() {
+         return comfortMultiplier;
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillageMarketUpdater.java b/src/main/java/com/create/EmeraldTycoon/economy/VillageMarketUpdater.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/VillageMarketUpdater.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillageMarketUpdater.java
+@@ -105,10 +105,13 @@
+                 List<Villager> workers = VillagerRoster.nearby(level, marketPos);
+                 for (int d = 0; d < days; d++) {
+-                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults);
++                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults, currentDay - days + d + 1);
+                 }
+             }
+             economy.setLastUpdatedDay(currentDay);
+ 
+             VillageEconomy.MoodState mood = refreshComfortAndMood(level, economy);
++            if (dayPassed) {
++                VillagerLog.recordVillageMood(level, marketPos, economy, mood, currentDay);
++            }
+             if (dayPassed && mood == VillageEconomy.MoodState.VIOLENT_RIOT
+                     && EmeraldTycoonConfig.VIOLENT_RIOT_EFFECTS.get()) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/TradeFulfillment.java b/src/main/java/com/create/EmeraldTycoon/economy/TradeFulfillment.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/TradeFulfillment.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/TradeFulfillment.java
+@@ -90,6 +90,8 @@
+         villager.playSound(SoundEvents.VILLAGER_YES, 1.0f, villager.getVoicePitch());
+         if (economy != null) {
+             VillageEconomySaveData.get(level).markEconomyDirty();
++            VillagerLog.add(economy.getVillageId(), villagerId, (int) (level.getDayTime() / 24000L),
++                    "Traded with " + player.getGameProfile().getName() + " (x" + done + ").");
+         }
+ 
+         int gained = villager.getVillagerXp() - xpBefore;
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+@@ -12,6 +12,8 @@
+ import java.lang.reflect.Method;
++import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.UUID;
+ 
+ /** One in-game day: villagers consume stock, then work, earn and gain XP. */
+@@ -22,6 +24,7 @@
+             VillageEconomy economy,
+             List<Villager> villagers,
+-            MarketCategory.BiomeMultipliers biome
++            MarketCategory.BiomeMultipliers biome,
++            int day
+     ) {
+         RandomSource random = level.random;
+ 
+@@ -54,25 +57,83 @@
+             double satisfaction = weight > 0.0 ? met / weight : 0.0;
++            int levelBefore = villager.getVillagerData().getLevel();
++            String made = null;
++            long wage = 0L;
+ 
+             // Even an unsupplied villager sometimes works, so a dead village can restart
+             if (random.nextDouble() < subsistence + (1.0 - subsistence) * satisfaction) {
+-                ProfessionTables.Entry pick = pool.get(random.nextInt(pool.size()));
++                ProfessionTables.Entry pick = chooseProduct(economy, villager, pool, random);
+                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(pick.item());
+                 float scarcity = biome.forCategory(PriceCatalog.resolve(pick.item()).category());
+                 double yield = pick.amount() * economy.getComfortMultiplier() / scarcity;
+                 int count = Math.min(randomRound(yield, random), Math.max(0, cap - economy.getItemStock(id)));
+                 if (count > 0) {
+                     economy.addItemStock(id, count);
++                    made = count + "x " + pick.item().getDescription().getString();
+                 }
+             }
+ 
+             if (satisfaction > 0.0) {
+                 int tier = villager.getVillagerData().getLevel();
+-                economy.addEmeraldFragments(Math.round(
+-                        EmeraldTycoonConfig.DAILY_INCOME_PER_TIER.get() * tier * satisfaction));
++                wage = Math.round(EmeraldTycoonConfig.DAILY_INCOME_PER_TIER.get() * tier * satisfaction);
++                economy.addEmeraldFragments(wage);
+                 addXp(villager, randomRound(EmeraldTycoonConfig.DAILY_VILLAGER_XP.get() * satisfaction, random));
+             }
++
++            writeDiary(economy, villager, day, made, wage, filled, levelBefore);
+         }
+     }
++
++    /** The villager's assigned item if it is still unlocked, otherwise a random pick like before. */
++    private static ProfessionTables.Entry chooseProduct(
++            VillageEconomy economy,
++            Villager villager,
++            List<ProfessionTables.Entry> pool,
++            RandomSource random
++    ) {
++        ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
++        if (assigned != null) {
++            for (ProfessionTables.Entry entry : pool) {
++                if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(assigned)) {
++                    return entry;
++                }
++            }
++        }
++        return pool.get(random.nextInt(pool.size()));
++    }
++
++    /** Up to three diary lines per working villager per day. {@code made} is null when nothing was produced. */
++    private static void writeDiary(
++            VillageEconomy economy,
++            Villager villager,
++            int day,
++            String made,
++            long wage,
++            Map<Item, Double> filled,
++            int levelBefore
++    ) {
++        UUID village = economy.getVillageId();
++        UUID who = villager.getUUID();
++        if (made != null) {
++            VillagerLog.add(village, who, day, "Made " + made + (wage > 0L ? " and earned " + wage + "f." : "."));
++        } else {
++            VillagerLog.add(village, who, day, wage > 0L
++                    ? "Had a slow day, but still earned " + wage + "f."
++                    : "Had a slow day with nothing to show for it.");
++        }
++        List<String> lacking = new ArrayList<>();
++        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
++            if (filled.getOrDefault(need.item(), 0.0) < 1.0 && lacking.size() < 3) {
++                lacking.add(need.item().getDescription().getString());
++            }
++        }
++        if (!lacking.isEmpty()) {
++            VillagerLog.add(village, who, day, "Went without " + String.join(", ", lacking) + ".");
++        }
++        int levelAfter = villager.getVillagerData().getLevel();
++        if (levelAfter > levelBefore) {
++            VillagerLog.add(village, who, day, "Was promoted to level " + levelAfter + ".");
++        }
++    }
+ 
+     /** Rounds up with a chance equal to the fraction, so 0.25 per day averages out correctly. */
+     private static int randomRound(double value, RandomSource random) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
+@@ -190,4 +190,25 @@
+             st.execute("CREATE INDEX IF NOT EXISTS idx_village_villagers_village ON village_villagers(village_id);");
+             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_villager ON villager_trades(villager_uuid);");
+             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_trades_village ON villager_trades(village_id);");
++
++            st.execute("""
++                CREATE TABLE IF NOT EXISTS villager_log (
++                    id             INTEGER PRIMARY KEY AUTOINCREMENT,
++                    villager_uuid  TEXT NOT NULL,
++                    village_id     TEXT NOT NULL,
++                    day            INTEGER NOT NULL DEFAULT 0,
++                    message        TEXT NOT NULL
++                );
++            """);
++            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_log_villager ON villager_log(villager_uuid, id);");
++            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_log_village ON villager_log(village_id);");
++
++            st.execute("""
++                CREATE TABLE IF NOT EXISTS villager_jobs (
++                    villager_uuid  TEXT PRIMARY KEY,
++                    village_id     TEXT NOT NULL,
++                    item_id        TEXT NOT NULL
++                );
++            """);
++            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_jobs_village ON villager_jobs(village_id);");
+         }
+@@ -270,6 +291,14 @@
+                 psItems.setString(1, villageId.toString());
+                 psItems.executeUpdate();
+             }
++            try (PreparedStatement psLog = conn.prepareStatement("DELETE FROM villager_log WHERE village_id = ?;")) {
++                psLog.setString(1, villageId.toString());
++                psLog.executeUpdate();
++            }
++            try (PreparedStatement psJobs = conn.prepareStatement("DELETE FROM villager_jobs WHERE village_id = ?;")) {
++                psJobs.setString(1, villageId.toString());
++                psJobs.executeUpdate();
++            }
+             int removed;
+             try (PreparedStatement psState = conn.prepareStatement(deleteStateSql)) {
+                 psState.setString(1, villageId.toString());
+@@ -400,6 +429,105 @@
+         }
+         return result;
+     }
++
++    private static final int LOG_KEEP = 60;
++
++    /** Appends diary lines in one transaction and trims each villager to their newest LOG_KEEP lines. */
++    public synchronized void appendLog(List<com.create.EmeraldTycoon.economy.VillagerLog.Entry> entries) throws SQLException {
++        if (entries.isEmpty()) {
++            return;
++        }
++        String insertSql = "INSERT INTO villager_log (villager_uuid, village_id, day, message) VALUES (?, ?, ?, ?);";
++        String pruneSql = """
++                DELETE FROM villager_log
++                WHERE villager_uuid = ?
++                  AND id NOT IN (SELECT id FROM villager_log WHERE villager_uuid = ? ORDER BY id DESC LIMIT ?);
++                """;
++        boolean prevAutoCommit = conn.getAutoCommit();
++        conn.setAutoCommit(false);
++        try (PreparedStatement insert = conn.prepareStatement(insertSql);
++             PreparedStatement prune = conn.prepareStatement(pruneSql)) {
++            Set<UUID> touched = new HashSet<>();
++            for (com.create.EmeraldTycoon.economy.VillagerLog.Entry e : entries) {
++                insert.setString(1, e.villagerId().toString());
++                insert.setString(2, e.villageId().toString());
++                insert.setInt(3, e.day());
++                insert.setString(4, e.text());
++                insert.addBatch();
++                touched.add(e.villagerId());
++            }
++            insert.executeBatch();
++            for (UUID id : touched) {
++                prune.setString(1, id.toString());
++                prune.setString(2, id.toString());
++                prune.setInt(3, LOG_KEEP);
++                prune.addBatch();
++            }
++            prune.executeBatch();
++            conn.commit();
++        } catch (SQLException ex) {
++            conn.rollback();
++            throw ex;
++        } finally {
++            conn.setAutoCommit(prevAutoCommit);
++        }
++    }
++
++    /** Newest first. */
++    public synchronized List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> loadLog(UUID villagerId, int limit) throws SQLException {
++        List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> out = new ArrayList<>();
++        String sql = "SELECT day, message FROM villager_log WHERE villager_uuid = ? ORDER BY id DESC LIMIT ?;";
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, villagerId.toString());
++            ps.setInt(2, limit);
++            try (ResultSet rs = ps.executeQuery()) {
++                while (rs.next()) {
++                    out.add(new com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine(rs.getInt("day"), rs.getString("message")));
++                }
++            }
++        }
++        return out;
++    }
++
++    public synchronized Map<UUID, ResourceLocation> loadJobAssignments(UUID villageId) throws SQLException {
++        Map<UUID, ResourceLocation> out = new HashMap<>();
++        String sql = "SELECT villager_uuid, item_id FROM villager_jobs WHERE village_id = ?;";
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, villageId.toString());
++            try (ResultSet rs = ps.executeQuery()) {
++                while (rs.next()) {
++                    ResourceLocation item = ResourceLocation.tryParse(rs.getString("item_id"));
++                    if (item != null) {
++                        out.put(UUID.fromString(rs.getString("villager_uuid")), item);
++                    }
++                }
++            }
++        }
++        return out;
++    }
++
++    /** Saves one villager's production choice; a null item removes it (random pick again). */
++    public synchronized void setJobAssignment(UUID villageId, UUID villagerId, @Nullable ResourceLocation itemId) throws SQLException {
++        if (itemId == null) {
++            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_jobs WHERE villager_uuid = ?;")) {
++                ps.setString(1, villagerId.toString());
++                ps.executeUpdate();
++            }
++            return;
++        }
++        String sql = """
++                INSERT INTO villager_jobs (villager_uuid, village_id, item_id) VALUES (?, ?, ?)
++                ON CONFLICT(villager_uuid) DO UPDATE SET
++                    village_id = excluded.village_id,
++                    item_id    = excluded.item_id;
++                """;
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, villagerId.toString());
++            ps.setString(2, villageId.toString());
++            ps.setString(3, itemId.toString());
++            ps.executeUpdate();
++        }
++    }
+ 
+     public synchronized Map<ResourceLocation, Integer> loadItems(UUID villageId) throws SQLException {
+         Map<ResourceLocation, Integer> out = new HashMap<>();
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
+--- a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
+@@ -118,6 +118,45 @@
+             return List.of();
+         }
+     }
++
++    /** Writes buffered villager diary lines (see VillagerLog). */
++    public static synchronized void appendLog(List<com.create.EmeraldTycoon.economy.VillagerLog.Entry> entries) {
++        EconomyDatabase db = instance;
++        if (db == null || entries.isEmpty()) {
++            return;
++        }
++        try {
++            db.appendLog(entries);
++        } catch (SQLException e) {
++            LOGGER.error("Failed writing villager diary", e);
++        }
++    }
++
++    /** Newest first. */
++    public static synchronized List<com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine> getVillagerLog(UUID villagerId, int limit) {
++        EconomyDatabase db = instance;
++        if (db == null || villagerId == null) {
++            return List.of();
++        }
++        try {
++            return db.loadLog(villagerId, limit);
++        } catch (SQLException e) {
++            LOGGER.error("Failed reading diary for villager {}", villagerId, e);
++            return List.of();
++        }
++    }
++
++    public static synchronized void saveJobAssignment(UUID villageId, UUID villagerId, @Nullable ResourceLocation itemId) {
++        EconomyDatabase db = instance;
++        if (db == null || villageId == null || villagerId == null) {
++            return;
++        }
++        try {
++            db.setJobAssignment(villageId, villagerId, itemId);
++        } catch (SQLException e) {
++            LOGGER.error("Failed saving job assignment for villager {}", villagerId, e);
++        }
++    }
+     
+     public static EconomyDatabase get() {
+ 		return instance;
+@@ -145,5 +184,6 @@
+             VillageEconomySaveData data = VillageEconomySaveData.get(overworld);
+             data.flushDirtyEconomies();
++            com.create.EmeraldTycoon.economy.VillagerLog.flush();
+             data.setDirty();
+         }
+     }
+@@ -175,5 +215,6 @@
+         MinecraftServer server = event.getServer();
+         if (server.getTickCount() % FLUSH_INTERVAL_TICKS != 0) return;
++        com.create.EmeraldTycoon.economy.VillagerLog.flush();
+         ServerLevel overworld = server.getLevel(Level.OVERWORLD);
+         if (overworld != null) {
+             VillageEconomySaveData.get(overworld).flushDirtyEconomies();
+diff --git a/src/main/java/com/create/EmeraldTycoon/menu/GeneralMarketMenu.java b/src/main/java/com/create/EmeraldTycoon/menu/GeneralMarketMenu.java
+--- a/src/main/java/com/create/EmeraldTycoon/menu/GeneralMarketMenu.java
++++ b/src/main/java/com/create/EmeraldTycoon/menu/GeneralMarketMenu.java
+@@ -11,7 +11,5 @@
+ import com.create.EmeraldTycoon.economy.VillageNeeds;
+-import com.create.EmeraldTycoon.economy.VillagerRoster;
+ import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload;
+ import com.create.EmeraldTycoon.network.GeneralMarketSyncPayload.SlotPrice;
+-import com.create.EmeraldTycoon.network.VillagerListPayload;
+ import com.create.EmeraldTycoon.registry.ModBlocks;
+ import com.create.EmeraldTycoon.registry.ModItems;
+@@ -52,10 +50,9 @@
+ public class GeneralMarketMenu extends AbstractContainerMenu {
+ 
+-    // 4-Tab indices: Market, Trades, Stats, Denom
++    // 3-Tab indices: Market, Stats, Denom (Trades moved to ManagementMenu)
+     public static final int TAB_MARKET = 0;
+-    public static final int TAB_TRADES = 1;
+-    public static final int TAB_STATS = 2;
+-    public static final int TAB_DENOM = 3;
++    public static final int TAB_STATS = 1;
++    public static final int TAB_DENOM = 2;
+ 
+     public static final int GRID_COLS = 9;
+     public static final int GRID_ROWS = 2;
+@@ -90,5 +87,4 @@
+     private final List<MarketEntry> sellingCatalog = new ArrayList<>();
+     private final List<MarketEntry> buyingCatalog = new ArrayList<>();
+-    private List<VillagerRoster.VillagerInfo> roster = List.of();
+ 
+     // Maps visible viewport index (0..17) -> unit price in fragments & exact DB stock count
+@@ -660,9 +656,5 @@
+ 		collectSellQuotes(player, economy, biomeMults, census),
+ 		status));
+-		
+-		if (activeTab == TAB_TRADES && economy != null && player.level() instanceof ServerLevel sl) {
+-			PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, VillagerRoster.build(sl, marketPos)));
+-		}
+ 	}
+ 	
+ 	private List<GeneralMarketSyncPayload.SlotPrice> collectSlotPrices() {
+@@ -705,6 +697,5 @@
+ 		this.activeTab = Mth.clamp(p.activeTab(), TAB_MARKET, TAB_DENOM);
+ 		this.marketSlotsActive = (this.activeTab == TAB_MARKET);
+-		this.playerSlotsActive = (this.activeTab != TAB_TRADES);
+ 		
+ 		this.villageName = p.villageName();
+ 		this.villageFragments = p.emeraldFragments();
+@@ -790,18 +781,9 @@
+         return this.playerSlotsActive;
+     }
+ 
+-    public List<VillagerRoster.VillagerInfo> getRoster() {
+-        return this.roster;
+-    }
+-
+-    public void setRoster(List<VillagerRoster.VillagerInfo> roster) {
+-        this.roster = roster != null ? List.copyOf(roster) : List.of();
+-    }
+-
+     public void setActiveTab(int activeTab) {
+         this.activeTab = Mth.clamp(activeTab, TAB_MARKET, TAB_DENOM);
+         this.marketSlotsActive = (this.activeTab == TAB_MARKET);
+-        this.playerSlotsActive = (this.activeTab != TAB_TRADES);
+     }
+ 
+     public static long fallbackBasePrice(Item item) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/GeneralMarketScreen.java b/src/main/java/com/create/EmeraldTycoon/client/screen/GeneralMarketScreen.java
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/GeneralMarketScreen.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/GeneralMarketScreen.java
+@@ -26,6 +26,5 @@
+     private enum Tab {
+         MARKET(GeneralMarketMenu.TAB_MARKET),
+-        TRADES(GeneralMarketMenu.TAB_TRADES),
+         STATS(GeneralMarketMenu.TAB_STATS),
+         DENOM(GeneralMarketMenu.TAB_DENOM);
+ 
+@@ -50,7 +49,6 @@
+     private final Inventory playerInventory;
+     private Tab activeTab = Tab.MARKET;
+ 
+     private Button marketTabButton;
+-    private Button tradesTabButton;
+     private Button statsTabButton;
+     private Button denomTabButton;
+@@ -68,7 +66,6 @@
+     private long lastQuoteRequestMs = 0L;
+ 
+-    private VillagerPanel tradesPanel;
+-    private int tradesRefreshTicks = 0;
++    private int refreshTicks = 0;
+ 
+     public GeneralMarketScreen(GeneralMarketMenu menu, Inventory playerInventory, Component title) {
+         super(menu, playerInventory, title);
+@@ -95,28 +92,18 @@
+                         .bounds(startX, tabY, btnW, 14)
+                         .build()
+         );
+ 
+-        this.tradesTabButton = this.addRenderableWidget(
+-                Button.builder(Component.literal("Trades"), btn -> selectTab(Tab.TRADES))
+-                        .bounds(startX + (btnW + gap), tabY, btnW, 14)
+-                        .build()
+-        );
+-
+         this.statsTabButton = this.addRenderableWidget(
+                 Button.builder(Component.literal("Stats"), btn -> selectTab(Tab.STATS))
+-                        .bounds(startX + (btnW + gap) * 2, tabY, btnW, 14)
++                        .bounds(startX + (btnW + gap), tabY, btnW, 14)
+                         .build()
+         );
+ 
+         this.denomTabButton = this.addRenderableWidget(
+                 Button.builder(Component.literal("Denom"), btn -> selectTab(Tab.DENOM))
+-                        .bounds(startX + (btnW + gap) * 3, tabY, btnW, 14)
++                        .bounds(startX + (btnW + gap) * 2, tabY, btnW, 14)
+                         .build()
+         );
+ 
+-        if (this.tradesPanel == null) {
+-            this.tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
+-        }
+-
+         applyTabButtonState();
+     }
+@@ -135,8 +122,5 @@
+             this.marketTabButton.active = (this.activeTab != Tab.MARKET);
+         }
+-        if (this.tradesTabButton != null) {
+-            this.tradesTabButton.active = (this.activeTab != Tab.TRADES);
+-        }
+         if (this.statsTabButton != null) {
+             this.statsTabButton.active = (this.activeTab != Tab.STATS);
+         }
+@@ -205,11 +189,6 @@
+             guiGraphics.drawString(this.font, fittedStatus, x + 12, y + 36, statusColor, false);
+         }
+ 
+-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null) {
+-            this.tradesPanel.render(guiGraphics, this.leftPos + 12, this.topPos + 46, this.imageWidth - 24, 168, mouseX, mouseY);
+-            this.tradesPanel.renderTooltip(guiGraphics, mouseX, mouseY);
+-        }
+-
+         if (this.activeTab == Tab.MARKET) {
+             renderMarketDualGrids(guiGraphics, x, y);
+         } else if (this.activeTab == Tab.STATS) {
+@@ -225,11 +204,9 @@
+             renderScrollableStatsBox(guiGraphics);
+         }
+ 
+-        // Player inventory + hotbar (hidden on the Villager / Trades tab)
+-        if (this.activeTab != Tab.TRADES) {
+-            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
+-            drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+-        }
++        // Player inventory + hotbar
++        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_INV_Y, 9, 3);
++        drawSlotGrid(guiGraphics, x + GeneralMarketMenu.PLAYER_INV_X, y + GeneralMarketMenu.PLAYER_HOTBAR_Y, 9, 1);
+     }
+ 
+     @Override
+@@ -235,8 +212,6 @@
+     protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+         guiGraphics.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, 0x404040, false);
+-        if (this.activeTab != Tab.TRADES) {
+-            guiGraphics.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0x404040, false);
+-        }
++        guiGraphics.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0x404040, false);
+     }
+ 
+     private void renderMarketDualGrids(GuiGraphics guiGraphics, int x, int y) {
+@@ -360,10 +335,7 @@
+             if (handled) {
+                 return true;
+             }
+         }
+-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseScrolled(mouseX, mouseY, scrollY)) {
+-            return true;
+-        }
+         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+     }
+ 
+@@ -395,10 +367,7 @@
+                 updateHorizontalScrollFromMouseX(mouseX, maxHScroll, textAreaW);
+                 return true;
+             }
+         }
+-        if (this.activeTab == Tab.TRADES && this.tradesPanel != null && this.tradesPanel.mouseClicked(mouseX, mouseY, button)) {
+-            return true;
+-        }
+         return super.mouseClicked(mouseX, mouseY, button);
+     }
+ 
+@@ -555,5 +524,5 @@
+         renderMarketPriceLabels(guiGraphics);
+ 
+-        if (this.activeTab!=Tab.TRADES && this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
++        if (this.hoveredSlot != null && this.hoveredSlot.isActive() && this.hoveredSlot.index >= 0) {
+             int hx = this.leftPos + this.hoveredSlot.x;
+             int hy = this.topPos + this.hoveredSlot.y;
+@@ -600,6 +569,6 @@
+     protected void containerTick() {
+         super.containerTick();
+-        if ((this.activeTab == Tab.TRADES || this.activeTab == Tab.STATS) && ++this.tradesRefreshTicks >= 20) {
+-            this.tradesRefreshTicks = 0;
++        if (this.activeTab == Tab.STATS && ++this.refreshTicks >= 20) {
++            this.refreshTicks = 0;
+             PacketDistributor.sendToServer(new GeneralMarketActionPayload(
+                     menu.getMarketPos(),
+@@ -620,34 +589,6 @@
+                 0
+         ));
+     }
+-    
+-    private boolean isPlayerSlotHidden(Slot slot) {
+-        return this.activeTab == Tab.TRADES && slot.container == this.playerInventory;
+-    }
+-
+-    @Override
+-    protected void renderSlot(GuiGraphics guiGraphics, Slot slot) {
+-        if (isPlayerSlotHidden(slot)) {
+-            return;
+-        }
+-        super.renderSlot(guiGraphics, slot);
+-    }
+-
+-    @Override
+-    protected boolean isHovering(int x, int y, int width, int height, double mouseX, double mouseY) {
+-        if (this.activeTab == Tab.TRADES && y >= GeneralMarketMenu.PLAYER_INV_Y) {
+-            return false;
+-        }
+-        return super.isHovering(x, y, width, height, mouseX, mouseY);
+-    }
+-
+-    @Override
+-    protected void slotClicked(Slot slot, int slotId, int mouseButton, net.minecraft.world.inventory.ClickType type) {
+-        if (slot != null && isPlayerSlotHidden(slot)) {
+-            return;
+-        }
+-        super.slotClicked(slot, slotId, mouseButton, type);
+-    }
+     
+     private static String compactCountLabel(long count) {
+         if (count < 1_000L) return String.valueOf(count);
+diff --git a/src/main/java/com/create/EmeraldTycoon/block/ManagementBlock.java b/src/main/java/com/create/EmeraldTycoon/block/ManagementBlock.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/block/ManagementBlock.java
+@@ -0,0 +1,99 @@
++package com.create.EmeraldTycoon.block;
++
++import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
++import com.create.EmeraldTycoon.block.entity.MarketLinkHelper;
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import com.mojang.serialization.MapCodec;
++import net.minecraft.ChatFormatting;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.chat.Component;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.InteractionResult;
++import net.minecraft.world.SimpleMenuProvider;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.BlockHitResult;
++
++import javax.annotation.Nullable;
++
++/**
++ * Village Management Block. It has no block entity: when used it finds the nearest General Market
++ * (same link radius as Import/Export blocks) and opens the management screen for that village.
++ */
++public class ManagementBlock extends Block {
++    public static final MapCodec<ManagementBlock> CODEC = simpleCodec(ManagementBlock::new);
++
++    public ManagementBlock(Properties properties) {
++        super(properties);
++    }
++
++    @Override
++    protected MapCodec<? extends Block> codec() {
++        return CODEC;
++    }
++
++    @Override
++    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
++        super.setPlacedBy(level, pos, state, placer, stack);
++        if (level instanceof ServerLevel serverLevel
++                && placer instanceof ServerPlayer player
++                && MarketLinkHelper.findNearestMarketPos(serverLevel, pos) == null) {
++            int range = EmeraldTycoonConfig.MARKET_LINK_RADIUS.get();
++            player.displayClientMessage(
++                    Component.literal("Warning: Management Block is out of range of any General Market (" + range
++                            + " blocks). It will not open until one is in range.")
++                            .withStyle(ChatFormatting.YELLOW),
++                    true
++            );
++        }
++    }
++
++    @Override
++    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hitResult) {
++        if (level.isClientSide) {
++            return InteractionResult.SUCCESS;
++        }
++        if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer)) {
++            return InteractionResult.PASS;
++        }
++
++        BlockPos marketPos = MarketLinkHelper.findNearestMarketPos(serverLevel, pos);
++        if (marketPos == null
++                || !serverLevel.isLoaded(marketPos)
++                || !(serverLevel.getBlockEntity(marketPos) instanceof GeneralMarketBlockEntity marketBE)) {
++            serverPlayer.displayClientMessage(
++                    Component.literal("No General Market within " + EmeraldTycoonConfig.MARKET_LINK_RADIUS.get()
++                            + " blocks of this Management Block.")
++                            .withStyle(ChatFormatting.YELLOW),
++                    true
++            );
++            return InteractionResult.CONSUME;
++        }
++
++        BlockPos at = pos.immutable();
++        BlockPos market = marketPos.immutable();
++        serverPlayer.openMenu(
++                new SimpleMenuProvider(
++                        (id, inventory, p) -> new ManagementMenu(id, inventory, at, market),
++                        Component.translatable("block.emeraldtycoon.management_block")),
++                buf -> {
++                    buf.writeBlockPos(at);
++                    buf.writeBlockPos(market);
++                });
++
++        // Sync after openMenu so the client's menu exists when the data arrives
++        if (serverPlayer.containerMenu instanceof ManagementMenu menu) {
++            VillageEconomy economy = marketBE.syncAndGetEconomy(serverLevel);
++            menu.syncToPlayer(serverPlayer, economy, serverLevel,
++                    economy == null ? "No linked village within range." : "");
++        }
++        return InteractionResult.CONSUME;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+@@ -0,0 +1,219 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import com.create.EmeraldTycoon.network.JobsPayload;
++import com.create.EmeraldTycoon.network.JobsPayload.JobOption;
++import com.create.EmeraldTycoon.network.SetJobPayload;
++import net.minecraft.ChatFormatting;
++import net.minecraft.client.gui.Font;
++import net.minecraft.client.gui.GuiGraphics;
++import net.minecraft.client.gui.screens.Screen;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.network.chat.Component;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.Mth;
++import net.minecraft.world.item.ItemStack;
++import net.neoforged.neoforge.network.PacketDistributor;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.UUID;
++
++/**
++ * Jobs tab: pick what each working villager produces every day, from the profession's list.
++ * Tiers the villager has not reached are shown locked. Shift-click applies the choice to every
++ * villager of the same profession in the village.
++ */
++final class JobsPanel {
++    private static final int HEADER_H = 40;
++    private static final int ROW_H = 20;
++
++    private final Font font;
++    private final ManagementMenu menu;
++    private final RosterList list;
++    private final Map<ResourceLocation, ItemStack> stacks = new HashMap<>();
++
++    private double scroll = 0.0;
++    private int px, py, pw, ph;
++
++    @Nullable
++    private UUID shownFor;
++    private ItemStack hoverStack = ItemStack.EMPTY;
++    @Nullable
++    private List<Component> hoverTip;
++
++    JobsPanel(Font font, ManagementMenu menu) {
++        this.font = font;
++        this.menu = menu;
++        this.list = new RosterList(font, menu, v -> menu.getJobs().containsKey(v.id()));
++    }
++
++    private ItemStack stackOf(ResourceLocation id) {
++        return stacks.computeIfAbsent(id, key -> new ItemStack(BuiltInRegistries.ITEM.get(key)));
++    }
++
++    void render(GuiGraphics g, int x, int y, int w, int h, int mouseX, int mouseY) {
++        px = x;
++        py = y;
++        pw = w;
++        ph = h;
++        hoverStack = ItemStack.EMPTY;
++        hoverTip = null;
++        list.render(g, x, y, h, mouseX, mouseY);
++
++        int dx = x + RosterList.WIDTH + 4;
++        int dw = w - RosterList.WIDTH - 4;
++        g.fill(dx, y, dx + dw, y + h, PanelText.BG);
++        g.renderOutline(dx, y, dw, h, PanelText.BORDER);
++
++        VillagerInfo sel = list.selectedInfo();
++        if (sel == null) {
++            g.drawString(font, "No working villagers", dx + 4, y + 4, PanelText.MUTED, false);
++            return;
++        }
++        JobsPayload.VillagerJobs jobs = menu.getJobs().get(sel.id());
++        if (jobs == null) {
++            return;
++        }
++        if (!sel.id().equals(shownFor)) {
++            shownFor = sel.id();
++            scroll = 0.0;
++        }
++
++        g.drawString(font, PanelText.fit(font, sel.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
++        String sub = PanelText.professionLabel(sel.professionId()) + "  Lv " + sel.level();
++        g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
++        String current = jobs.assigned() == null ? "Making: random pick" : "Making: " + nameOf(jobs.assigned());
++        g.drawString(font, PanelText.fit(font, current, dw - 8), dx + 4, y + 24,
++                jobs.assigned() == null ? PanelText.MUTED : PanelText.ACCENT, false);
++
++        int top = y + HEADER_H;
++        int bottom = y + h - 1;
++        int rows = jobs.options().size() + 1;
++        scroll = Mth.clamp(scroll, 0.0, Math.max(0, rows * ROW_H + 2 - (h - HEADER_H)));
++
++        g.enableScissor(dx + 1, top, dx + dw - 1, bottom);
++        int oy = top + 1 - (int) scroll;
++        for (int i = 0; i < rows; i++) {
++            boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
++                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + ROW_H - 2, bottom);
++            JobOption option = i == 0 ? null : jobs.options().get(i - 1);
++            boolean locked = option != null && option.tier() > sel.level();
++            boolean chosen = option == null ? jobs.assigned() == null : option.item().equals(jobs.assigned());
++
++            int bg = chosen ? 0x663CCB7F
++                    : locked ? 0x22FFFFFF
++                    : rowHover ? 0x553CCB7F : 0x333CCB7F;
++            g.fill(dx + 2, oy, dx + dw - 2, oy + ROW_H - 2, bg);
++
++            if (option == null) {
++                g.drawString(font, "Random pick each day", dx + 6, oy + 2, chosen ? PanelText.ACCENT : PanelText.TEXT, false);
++                g.drawString(font, PanelText.fit(font, "Any item they have unlocked", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
++            } else {
++                ItemStack stack = stackOf(option.item());
++                g.renderItem(stack, dx + 4, oy + 1);
++                int tx = dx + 24;
++                int textW = dw - 30;
++                g.drawString(font, PanelText.fit(font, nameOf(option.item()), textW), tx, oy + 2,
++                        locked ? PanelText.MUTED : chosen ? PanelText.ACCENT : PanelText.TEXT, false);
++                String detail = locked
++                        ? "Unlocks at level " + option.tier()
++                        : String.format(Locale.ROOT, "Tier %d  %.1f/day  stock %d", option.tier(), option.yieldPerDay(), option.stock());
++                g.drawString(font, PanelText.fit(font, detail, textW), tx, oy + 10,
++                        locked ? PanelText.WARN : PanelText.MUTED, false);
++                if (mouseX >= dx + 4 && mouseX < dx + 20
++                        && mouseY >= Math.max(oy + 1, top) && mouseY < Math.min(oy + 17, bottom)) {
++                    hoverStack = stack;
++                }
++            }
++
++            if (rowHover && hoverStack.isEmpty()) {
++                hoverTip = tooltipFor(option, locked, sel);
++            }
++            oy += ROW_H;
++        }
++        g.disableScissor();
++    }
++
++    private List<Component> tooltipFor(@Nullable JobOption option, boolean locked, VillagerInfo sel) {
++        List<Component> tip = new ArrayList<>();
++        if (locked) {
++            tip.add(Component.literal("Locked").withStyle(ChatFormatting.RED));
++            tip.add(Component.literal("Unlocks when " + sel.name() + " reaches level " + option.tier() + ".")
++                    .withStyle(ChatFormatting.GRAY));
++            return tip;
++        }
++        tip.add(Component.literal(option == null ? "Click: go back to a random pick" : "Click: make this every day")
++                .withStyle(ChatFormatting.GREEN));
++        tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
++                + " in the village").withStyle(ChatFormatting.GRAY));
++        return tip;
++    }
++
++    void renderTooltip(GuiGraphics g, int mouseX, int mouseY) {
++        if (!hoverStack.isEmpty()) {
++            g.renderTooltip(font, hoverStack, mouseX, mouseY);
++        } else if (hoverTip != null) {
++            g.renderComponentTooltip(font, hoverTip, mouseX, mouseY);
++        }
++    }
++
++    private String nameOf(ResourceLocation id) {
++        return stackOf(id).getHoverName().getString();
++    }
++
++    boolean mouseClicked(double mouseX, double mouseY, int button) {
++        if (button != 0) {
++            return false;
++        }
++        if (list.mouseClicked(mouseX, mouseY)) {
++            return true;
++        }
++        VillagerInfo sel = list.selectedInfo();
++        int dx = px + RosterList.WIDTH + 4;
++        int dw = pw - RosterList.WIDTH - 4;
++        int top = py + HEADER_H;
++        if (sel == null || mouseX < dx || mouseX >= dx + dw || mouseY < top || mouseY >= py + ph) {
++            return false;
++        }
++        JobsPayload.VillagerJobs jobs = menu.getJobs().get(sel.id());
++        if (jobs == null) {
++            return true;
++        }
++        int idx = (int) ((mouseY - top - 1 + scroll) / ROW_H);
++        if (idx < 0 || idx > jobs.options().size()) {
++            return true;
++        }
++        String item = "";
++        if (idx > 0) {
++            JobOption option = jobs.options().get(idx - 1);
++            if (option.tier() > sel.level()) {
++                return true;   // still locked
++            }
++            item = option.item().toString();
++        }
++        PacketDistributor.sendToServer(new SetJobPayload(sel.id(), item, Screen.hasShiftDown()));
++        return true;
++    }
++
++    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
++        if (list.mouseScrolled(mouseX, mouseY, scrollY)) {
++            return true;
++        }
++        VillagerInfo sel = list.selectedInfo();
++        int dx = px + RosterList.WIDTH + 4;
++        if (sel != null && mouseX >= dx && mouseX < px + pw && mouseY >= py + HEADER_H && mouseY < py + ph) {
++            JobsPayload.VillagerJobs jobs = menu.getJobs().get(sel.id());
++            int rows = jobs != null ? jobs.options().size() + 1 : 0;
++            double max = Math.max(0, rows * ROW_H + 2 - (ph - HEADER_H));
++            scroll = Mth.clamp(scroll - scrollY * ROW_H, 0.0, max);
++            return true;
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java b/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java
+@@ -0,0 +1,176 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import com.create.EmeraldTycoon.network.ManagementActionPayload;
++import net.minecraft.client.gui.GuiGraphics;
++import net.minecraft.client.gui.components.Button;
++import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
++import net.minecraft.network.chat.Component;
++import net.minecraft.world.entity.player.Inventory;
++import net.neoforged.neoforge.network.PacketDistributor;
++
++import java.util.Locale;
++
++/** Village Management screen: Chronicle, Trades and Jobs tabs over a shared village summary. */
++public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
++
++    private enum Tab {
++        LOG(ManagementMenu.TAB_LOG, "Chronicle"),
++        TRADES(ManagementMenu.TAB_TRADES, "Trades"),
++        JOBS(ManagementMenu.TAB_JOBS, "Jobs");
++
++        final int index;
++        final String label;
++
++        Tab(int index, String label) {
++            this.index = index;
++            this.label = label;
++        }
++    }
++
++    private static final int PANEL_BG = 0xEE121417;
++    private static final int PANEL_BORDER = 0xFF2E8B57;
++
++    private static final int CONTENT_X = 8;
++    private static final int CONTENT_Y = 58;
++    private static final int CONTENT_W = 240;
++    private static final int CONTENT_H = 166;
++
++    private final Inventory playerInventory;
++    private final Button[] tabButtons = new Button[Tab.values().length];
++    private Tab activeTab = Tab.LOG;
++
++    private VillagerLogPanel logPanel;
++    private VillagerPanel tradesPanel;
++    private JobsPanel jobsPanel;
++    private int refreshTicks = 0;
++
++    public ManagementScreen(ManagementMenu menu, Inventory inventory, Component title) {
++        super(menu, inventory, title);
++        this.playerInventory = inventory;
++        this.imageWidth = 256;
++        this.imageHeight = 244;
++        this.titleLabelX = 8;
++        this.titleLabelY = 6;
++    }
++
++    @Override
++    protected void init() {
++        super.init();
++        if (logPanel == null) {
++            logPanel = new VillagerLogPanel(this.font, this.menu);
++            tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
++            jobsPanel = new JobsPanel(this.font, this.menu);
++        }
++        for (Tab tab : Tab.values()) {
++            tabButtons[tab.ordinal()] = addRenderableWidget(
++                    Button.builder(Component.literal(tab.label), btn -> selectTab(tab))
++                            .bounds(this.leftPos + 8 + tab.ordinal() * 62, this.topPos + 18, 60, 14)
++                            .build());
++        }
++        applyTabButtonState();
++    }
++
++    private void selectTab(Tab tab) {
++        this.activeTab = tab;
++        this.refreshTicks = 0;
++        this.menu.setActiveTab(tab.index);
++        applyTabButtonState();
++        PacketDistributor.sendToServer(new ManagementActionPayload(
++                ManagementActionPayload.ActionType.SELECT_TAB, tab.index, ManagementActionPayload.NO_SUBJECT));
++    }
++
++    private void applyTabButtonState() {
++        for (Tab tab : Tab.values()) {
++            Button button = tabButtons[tab.ordinal()];
++            if (button != null) {
++                button.active = (tab != activeTab);
++            }
++        }
++    }
++
++    @Override
++    protected void containerTick() {
++        super.containerTick();
++        int interval = activeTab == Tab.TRADES ? 20 : 60;
++        if (++refreshTicks >= interval) {
++            refreshTicks = 0;
++            PacketDistributor.sendToServer(new ManagementActionPayload(
++                    ManagementActionPayload.ActionType.REFRESH, activeTab.index, ManagementActionPayload.NO_SUBJECT));
++        }
++        if (activeTab == Tab.LOG && logPanel != null) {
++            logPanel.tick();
++        }
++    }
++
++    @Override
++    protected void renderBg(GuiGraphics g, float partialTick, int mouseX, int mouseY) {
++        int x = this.leftPos;
++        int y = this.topPos;
++        g.fill(x, y, x + this.imageWidth, y + this.imageHeight, PANEL_BG);
++        g.renderOutline(x, y, this.imageWidth, this.imageHeight, PANEL_BORDER);
++        g.renderOutline(x + 1, y + 1, this.imageWidth - 2, this.imageHeight - 2, 0x403CCB7F);
++
++        // Village summary
++        boolean calm = !this.menu.isExportsBlocked();
++        String top = this.menu.getVillageName() + "  [" + this.menu.getMoodName() + "]";
++        g.drawString(this.font, PanelText.fit(this.font, top, this.imageWidth - 16), x + 8, y + 36,
++                this.menu.isLinked() ? (calm ? PanelText.ACCENT : PanelText.WARN) : PanelText.WARN, false);
++        String stats = String.format(Locale.ROOT, "Pop %d  Beds %d  Comfort %.2fx  Bank %s",
++                this.menu.getVillagerCount(), this.menu.getBedCount(), this.menu.getComfort(),
++                GeneralMarketMenu.formatFragments(this.menu.getFragments()));
++        g.drawString(this.font, PanelText.fit(this.font, stats, this.imageWidth - 16), x + 8, y + 46,
++                PanelText.MUTED, false);
++
++        int cx = x + CONTENT_X;
++        int cy = y + CONTENT_Y;
++        switch (activeTab) {
++            case LOG -> logPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
++            case TRADES -> tradesPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
++            case JOBS -> jobsPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
++        }
++
++        String status = this.menu.getStatusMessage();
++        if (status != null && !status.isBlank()) {
++            g.drawString(this.font, PanelText.fit(this.font, status, this.imageWidth - 16), x + 8,
++                    y + this.imageHeight - 14, PanelText.MUTED, false);
++        }
++    }
++
++    @Override
++    protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
++        g.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, 0x404040, false);
++    }
++
++    @Override
++    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
++        super.render(g, mouseX, mouseY, partialTick);
++        switch (activeTab) {
++            case TRADES -> tradesPanel.renderTooltip(g, mouseX, mouseY);
++            case JOBS -> jobsPanel.renderTooltip(g, mouseX, mouseY);
++            default -> { }
++        }
++        renderTooltip(g, mouseX, mouseY);
++    }
++
++    @Override
++    public boolean mouseClicked(double mouseX, double mouseY, int button) {
++        boolean handled = switch (activeTab) {
++            case LOG -> logPanel.mouseClicked(mouseX, mouseY, button);
++            case TRADES -> tradesPanel.mouseClicked(mouseX, mouseY, button);
++            case JOBS -> jobsPanel.mouseClicked(mouseX, mouseY, button);
++        };
++        return handled || super.mouseClicked(mouseX, mouseY, button);
++    }
++
++    @Override
++    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
++        boolean handled = switch (activeTab) {
++            case LOG -> logPanel.mouseScrolled(mouseX, mouseY, scrollY);
++            case TRADES -> tradesPanel.mouseScrolled(mouseX, mouseY, scrollY);
++            case JOBS -> jobsPanel.mouseScrolled(mouseX, mouseY, scrollY);
++        };
++        return handled || super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/PanelText.java b/src/main/java/com/create/EmeraldTycoon/client/screen/PanelText.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/PanelText.java
+@@ -0,0 +1,47 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import net.minecraft.client.gui.Font;
++import net.minecraft.client.resources.language.I18n;
++import net.minecraft.resources.ResourceLocation;
++
++import java.util.Locale;
++
++/** Colours and small text helpers shared by the Management screen panels. */
++final class PanelText {
++    static final int BG = 0xFF1B1F24;
++    static final int BORDER = 0xFF3A424D;
++    static final int TEXT = 0xF0F4F8;
++    static final int ACCENT = 0x5CE69A;
++    static final int MUTED = 0x9AA5B1;
++    static final int WARN = 0xF59E0B;
++    static final int BAD = 0xE5584F;
++
++    private PanelText() {}
++
++    /** Fill and outline calls need an alpha channel; drawString does not. */
++    static int opaque(int rgb) {
++        return 0xFF000000 | rgb;
++    }
++
++    static String fit(Font font, String raw, int maxWidth) {
++        if (font.width(raw) <= maxWidth) {
++            return raw;
++        }
++        int avail = Math.max(0, maxWidth - font.width("..."));
++        return font.plainSubstrByWidth(raw, avail) + "...";
++    }
++
++    static String professionLabel(ResourceLocation id) {
++        if (id.getPath().equals("none")) {
++            return "Unemployed";
++        }
++        String key = id.getNamespace().equals("minecraft")
++                ? "entity.minecraft.villager." + id.getPath()
++                : "entity.minecraft.villager." + id.getNamespace() + "." + id.getPath();
++        if (I18n.exists(key)) {
++            return I18n.get(key);
++        }
++        String path = id.getPath().replace('_', ' ');
++        return path.isEmpty() ? "Villager" : path.substring(0, 1).toUpperCase(Locale.ROOT) + path.substring(1);
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/RosterList.java b/src/main/java/com/create/EmeraldTycoon/client/screen/RosterList.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/RosterList.java
+@@ -0,0 +1,119 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.client.gui.Font;
++import net.minecraft.client.gui.GuiGraphics;
++import net.minecraft.util.Mth;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.UUID;
++import java.util.function.Predicate;
++
++/** The scrolling villager list on the left of the Chronicle and Jobs panels. */
++final class RosterList {
++    static final int WIDTH = 72;
++    private static final int ROW_H = 11;
++
++    private final Font font;
++    private final ManagementMenu menu;
++    private final Predicate<VillagerInfo> filter;
++
++    @Nullable
++    private UUID selected;
++    private double scroll = 0.0;
++    private int x, y, h;
++
++    RosterList(Font font, ManagementMenu menu, Predicate<VillagerInfo> filter) {
++        this.font = font;
++        this.menu = menu;
++        this.filter = filter;
++    }
++
++    private List<VillagerInfo> visible() {
++        List<VillagerInfo> out = new ArrayList<>();
++        for (VillagerInfo v : menu.getRoster()) {
++            if (filter.test(v)) {
++                out.add(v);
++            }
++        }
++        return out;
++    }
++
++    /** The selected villager; falls back to the first one so there is always a selection. */
++    @Nullable
++    VillagerInfo selectedInfo() {
++        List<VillagerInfo> list = visible();
++        for (VillagerInfo v : list) {
++            if (v.id().equals(selected)) {
++                return v;
++            }
++        }
++        if (!list.isEmpty()) {
++            selected = list.get(0).id();
++            return list.get(0);
++        }
++        selected = null;
++        return null;
++    }
++
++    void render(GuiGraphics g, int x, int y, int h, int mouseX, int mouseY) {
++        this.x = x;
++        this.y = y;
++        this.h = h;
++        List<VillagerInfo> list = visible();
++        selectedInfo();
++
++        g.fill(x, y, x + WIDTH, y + h, PanelText.BG);
++        g.renderOutline(x, y, WIDTH, h, PanelText.BORDER);
++        if (list.isEmpty()) {
++            g.drawString(font, "No villagers", x + 4, y + 4, PanelText.MUTED, false);
++            return;
++        }
++
++        scroll = Mth.clamp(scroll, 0.0, Math.max(0, list.size() * ROW_H + 4 - h));
++        g.enableScissor(x + 1, y + 1, x + WIDTH - 1, y + h - 1);
++        int rowY = y + 2 - (int) scroll;
++        for (VillagerInfo v : list) {
++            boolean isSel = v.id().equals(selected);
++            boolean hover = mouseX >= x && mouseX < x + WIDTH && mouseY >= y && mouseY < y + h
++                    && mouseY >= rowY && mouseY < rowY + ROW_H;
++            if (isSel) {
++                g.fill(x + 1, rowY, x + WIDTH - 1, rowY + ROW_H, 0x663CCB7F);
++            } else if (hover) {
++                g.fill(x + 1, rowY, x + WIDTH - 1, rowY + ROW_H, 0x223CCB7F);
++            }
++            String level = "L" + v.level();
++            int nameMax = WIDTH - 8 - font.width(level);
++            g.drawString(font, PanelText.fit(font, v.name(), nameMax), x + 3, rowY + 2,
++                    isSel ? PanelText.ACCENT : PanelText.TEXT, false);
++            g.drawString(font, level, x + WIDTH - 3 - font.width(level), rowY + 2, PanelText.MUTED, false);
++            rowY += ROW_H;
++        }
++        g.disableScissor();
++    }
++
++    /** Returns true when the click landed on the list (and selects the row under it). */
++    boolean mouseClicked(double mouseX, double mouseY) {
++        if (mouseX < x || mouseX >= x + WIDTH || mouseY < y || mouseY >= y + h) {
++            return false;
++        }
++        List<VillagerInfo> list = visible();
++        int idx = (int) ((mouseY - y - 2 + scroll) / ROW_H);
++        if (idx >= 0 && idx < list.size()) {
++            selected = list.get(idx).id();
++        }
++        return true;
++    }
++
++    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
++        if (mouseX < x || mouseX >= x + WIDTH || mouseY < y || mouseY >= y + h) {
++            return false;
++        }
++        double max = Math.max(0, visible().size() * ROW_H + 4 - h);
++        scroll = Mth.clamp(scroll - scrollY * ROW_H, 0.0, max);
++        return true;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerLogPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerLogPanel.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/VillagerLogPanel.java
+@@ -0,0 +1,191 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import com.create.EmeraldTycoon.economy.VillagerProfiler;
++import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import com.create.EmeraldTycoon.network.ManagementActionPayload;
++import net.minecraft.client.gui.Font;
++import net.minecraft.client.gui.GuiGraphics;
++import net.minecraft.network.chat.Component;
++import net.minecraft.util.FormattedCharSequence;
++import net.minecraft.util.Mth;
++import net.neoforged.neoforge.network.PacketDistributor;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.UUID;
++
++/**
++ * Chronicle tab: villager list on the left; on the right the selected villager's comfort, their current
++ * thoughts and a scrolling diary, a bit like a Dwarf Fortress thoughts-and-log screen.
++ */
++final class VillagerLogPanel {
++    private static final int HEADER_H = 44;
++    private static final int LINE_H = 10;
++    private static final int SCROLL_W = 4;
++
++    private record Line(FormattedCharSequence text, int color) {}
++
++    private final Font font;
++    private final ManagementMenu menu;
++    private final RosterList list;
++
++    private double bodyScroll = 0.0;
++    private int maxScroll = 0;
++    private int bx, by, bw, bh;     // body rectangle from the last render
++
++    @Nullable
++    private UUID shownFor;
++    @Nullable
++    private UUID requestedFor;
++    private int sinceRequest = 0;
++
++    @Nullable
++    private VillagerProfiler.Profile builtFrom;
++    private int builtWidth = -1;
++    private List<Line> lines = List.of();
++
++    VillagerLogPanel(Font font, ManagementMenu menu) {
++        this.font = font;
++        this.menu = menu;
++        this.list = new RosterList(font, menu, v -> true);
++    }
++
++    /** Called every client tick: asks the server for the selected villager's chronicle, then refreshes it. */
++    void tick() {
++        VillagerInfo sel = list.selectedInfo();
++        if (sel == null) {
++            return;
++        }
++        if (!sel.id().equals(requestedFor) || ++sinceRequest >= 40) {
++            requestedFor = sel.id();
++            sinceRequest = 0;
++            PacketDistributor.sendToServer(new ManagementActionPayload(
++                    ManagementActionPayload.ActionType.REQUEST_PROFILE, ManagementMenu.TAB_LOG, sel.id()));
++        }
++    }
++
++    void render(GuiGraphics g, int x, int y, int w, int h, int mouseX, int mouseY) {
++        list.render(g, x, y, h, mouseX, mouseY);
++
++        int dx = x + RosterList.WIDTH + 4;
++        int dw = w - RosterList.WIDTH - 4;
++        g.fill(dx, y, dx + dw, y + h, PanelText.BG);
++        g.renderOutline(dx, y, dw, h, PanelText.BORDER);
++
++        VillagerInfo sel = list.selectedInfo();
++        if (sel == null) {
++            return;
++        }
++        if (!sel.id().equals(shownFor)) {
++            shownFor = sel.id();
++            bodyScroll = 0.0;
++        }
++
++        VillagerProfiler.Profile p = menu.getProfile();
++        if (p == null || !p.id().equals(sel.id())) {
++            g.drawString(font, "Reading the chronicle...", dx + 4, y + 4, PanelText.MUTED, false);
++            return;
++        }
++
++        g.drawString(font, PanelText.fit(font, p.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
++        String sub = PanelText.professionLabel(p.professionId()) + "  Lv " + p.level() + "  " + p.xp() + " XP";
++        g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
++
++        int moodColor = moodColor(p.comfort());
++        String mood = String.format(Locale.ROOT, "Comfort %.2fx  %s", p.comfort(), p.moodLabel());
++        g.drawString(font, PanelText.fit(font, mood, dw - 8), dx + 4, y + 24, moodColor, false);
++
++        // Comfort bar: the centre mark is 1.00x, the full bar is 2.00x
++        int barX = dx + 4;
++        int barW = dw - 8;
++        int barY = y + 35;
++        g.fill(barX, barY, barX + barW, barY + 4, 0xFF14181D);
++        int filled = Math.round(barW * Mth.clamp(p.comfort() / 2.0f, 0.0f, 1.0f));
++        g.fill(barX, barY, barX + filled, barY + 4, PanelText.opaque(moodColor));
++        g.fill(barX + barW / 2, barY - 1, barX + barW / 2 + 1, barY + 5, 0xFFF0F4F8);
++
++        // Body: thoughts, then the diary
++        bx = dx + 1;
++        by = y + HEADER_H;
++        bw = dw - 2;
++        bh = h - HEADER_H - 1;
++        int wrapW = dw - 8 - SCROLL_W - 3;
++        if (builtFrom != p || builtWidth != wrapW) {
++            lines = buildLines(p, wrapW);
++            builtFrom = p;
++            builtWidth = wrapW;
++        }
++        int total = lines.size() * LINE_H + 4;
++        maxScroll = Math.max(0, total - bh);
++        bodyScroll = Mth.clamp(bodyScroll, 0.0, maxScroll);
++
++        g.enableScissor(bx, by, bx + bw, by + bh);
++        int ly = by + 2 - (int) bodyScroll;
++        for (Line line : lines) {
++            if (ly + LINE_H >= by && ly <= by + bh) {
++                g.drawString(font, line.text(), dx + 4, ly, line.color(), false);
++            }
++            ly += LINE_H;
++        }
++        g.disableScissor();
++
++        if (maxScroll > 0) {
++            int trackX = dx + dw - SCROLL_W - 2;
++            g.fill(trackX, by, trackX + SCROLL_W, by + bh, 0xFF14181D);
++            int thumbH = Math.max(8, Math.round(bh * (bh / (float) total)));
++            int thumbY = by + Math.round((float) (bodyScroll / maxScroll) * (bh - thumbH));
++            g.fill(trackX, thumbY, trackX + SCROLL_W, thumbY + thumbH, 0xFF3CCB7F);
++        }
++    }
++
++    private List<Line> buildLines(VillagerProfiler.Profile p, int wrapW) {
++        List<Line> out = new ArrayList<>();
++        out.add(new Line(Component.literal("Thoughts").getVisualOrderText(), PanelText.ACCENT));
++        for (VillagerProfiler.Thought t : p.thoughts()) {
++            int color = t.delta() > 0.001f ? PanelText.ACCENT : t.delta() < -0.001f ? PanelText.BAD : PanelText.MUTED;
++            String text = String.format(Locale.ROOT, "%+.2f ", t.delta()) + t.text();
++            for (FormattedCharSequence seq : font.split(Component.literal(text), wrapW)) {
++                out.add(new Line(seq, color));
++            }
++        }
++        out.add(new Line(FormattedCharSequence.EMPTY, PanelText.MUTED));
++        out.add(new Line(Component.literal("Diary").getVisualOrderText(), PanelText.ACCENT));
++        if (p.log().isEmpty()) {
++            for (FormattedCharSequence seq : font.split(
++                    Component.literal("Nothing written yet. Entries appear as days pass."), wrapW)) {
++                out.add(new Line(seq, PanelText.MUTED));
++            }
++        }
++        for (VillagerProfiler.LogLine entry : p.log()) {
++            for (FormattedCharSequence seq : font.split(
++                    Component.literal("Day " + entry.day() + ": " + entry.text()), wrapW)) {
++                out.add(new Line(seq, PanelText.TEXT));
++            }
++        }
++        return out;
++    }
++
++    private static int moodColor(float comfort) {
++        if (comfort < 0.90f) return PanelText.BAD;
++        if (comfort < 1.10f) return PanelText.WARN;
++        return PanelText.ACCENT;
++    }
++
++    boolean mouseClicked(double mouseX, double mouseY, int button) {
++        return button == 0 && list.mouseClicked(mouseX, mouseY);
++    }
++
++    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
++        if (list.mouseScrolled(mouseX, mouseY, scrollY)) {
++            return true;
++        }
++        if (maxScroll > 0 && mouseX >= bx && mouseX < bx + bw && mouseY >= by && mouseY < by + bh) {
++            bodyScroll = Mth.clamp(bodyScroll - scrollY * LINE_H * 2, 0.0, maxScroll);
++            return true;
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillagerLog.java b/src/main/java/com/create/EmeraldTycoon/economy/VillagerLog.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillagerLog.java
+@@ -0,0 +1,60 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.npc.Villager;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Queue;
++import java.util.UUID;
++import java.util.concurrent.ConcurrentLinkedQueue;
++
++/**
++ * Per-villager diary. Lines are buffered in memory and written to the economy database in one batch
++ * (every 30 s, on server stop, and just before the Management Block reads a diary).
++ */
++public final class VillagerLog {
++    private VillagerLog() {}
++
++    public record Entry(UUID villagerId, UUID villageId, int day, String text) {}
++
++    private static final Queue<Entry> PENDING = new ConcurrentLinkedQueue<>();
++
++    public static void add(UUID villageId, UUID villagerId, int day, String text) {
++        if (villageId == null || villagerId == null || text == null || text.isBlank()) {
++            return;
++        }
++        PENDING.add(new Entry(villagerId, villageId, day, text.length() > 160 ? text.substring(0, 160) : text));
++    }
++
++    public static void flush() {
++        if (PENDING.isEmpty()) {
++            return;
++        }
++        List<Entry> batch = new ArrayList<>();
++        Entry next;
++        while ((next = PENDING.poll()) != null) {
++            batch.add(next);
++        }
++        EconomyDatabaseManager.appendLog(batch);
++    }
++
++    /** One line for every villager when the day starts in a festival or a riot. */
++    public static void recordVillageMood(ServerLevel level, BlockPos market, VillageEconomy economy,
++                                         VillageEconomy.MoodState mood, int day) {
++        String text = switch (mood) {
++            case FESTIVAL -> "Joined the village festival.";
++            case PROTESTING_RIOT -> "Took part in a protest over living conditions.";
++            case VIOLENT_RIOT -> "Was caught up in violent unrest.";
++            default -> null;
++        };
++        if (text == null) {
++            return;
++        }
++        for (Villager villager : VillagerRoster.nearby(level, market)) {
++            add(economy.getVillageId(), villager.getUUID(), day, text);
++        }
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java b/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java
+@@ -0,0 +1,146 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.ai.memory.MemoryModuleType;
++import net.minecraft.world.entity.npc.Villager;
++import net.minecraft.world.entity.npc.VillagerProfession;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.UUID;
++
++/**
++ * Builds the "Chronicle" page for one villager: a personal comfort score made of live thoughts
++ * (supplies, bed, workstation, village mood) plus the saved diary.
++ * Personal comfort is informational for now; the village-wide comfort multiplier still drives prices.
++ */
++public final class VillagerProfiler {
++    private VillagerProfiler() {}
++
++    public static final int MAX_THOUGHTS = 16;
++    public static final int MAX_LOG = 60;
++
++    public record Thought(String text, float delta) {}
++
++    public record LogLine(int day, String text) {}
++
++    public record Profile(
++            UUID id,
++            String name,
++            ResourceLocation professionId,
++            int level,
++            int xp,
++            float comfort,
++            String moodLabel,
++            List<Thought> thoughts,
++            List<LogLine> log
++    ) {}
++
++    @Nullable
++    public static Profile build(ServerLevel level, BlockPos market, VillageEconomy economy, UUID villagerId) {
++        Villager villager = VillagerRoster.find(level, market, villagerId);
++        if (villager == null) {
++            return null;
++        }
++
++        List<Thought> thoughts = new ArrayList<>();
++        float villageComfort = economy.getComfortMultiplier();
++        thoughts.add(new Thought(
++                String.format(Locale.ROOT, "The village feels %s (x%.2f comfort)",
++                        villageComfort >= 1.0f ? "comfortable" : "uneasy", villageComfort),
++                villageComfort - 1.0f));
++
++        // Supplies: how much of this villager's daily needs the village stock can cover
++        double weight = 0.0;
++        double met = 0.0;
++        List<String> missing = new ArrayList<>();
++        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
++            ResourceLocation id = BuiltInRegistries.ITEM.getKey(need.item());
++            double fill = Math.min(1.0, economy.getItemStock(id) / Math.max(1.0, Math.ceil(need.amount())));
++            weight += need.amount();
++            met += need.amount() * fill;
++            if (fill < 1.0 && missing.size() < 3) {
++                missing.add(need.item().getDescription().getString());
++            }
++        }
++        if (weight > 0.0) {
++            double satisfaction = met / weight;
++            if (satisfaction >= 0.999) {
++                thoughts.add(new Thought("Has everything they need to work", 0.10f));
++            } else if (satisfaction >= 0.5) {
++                thoughts.add(new Thought("Short of " + String.join(", ", missing), -0.05f));
++            } else {
++                thoughts.add(new Thought("Going without " + String.join(", ", missing), -0.20f));
++            }
++        }
++
++        // Housing
++        if (villager.getBrain().getMemory(MemoryModuleType.HOME).isPresent()) {
++            thoughts.add(new Thought("Sleeps in a proper bed", 0.05f));
++        } else {
++            thoughts.add(new Thought("Has no bed to call their own", -0.15f));
++        }
++        if (economy.getVillagerCount() > 0 && economy.getBedCount() < economy.getVillagerCount()) {
++            thoughts.add(new Thought("The village is overcrowded", -0.05f));
++        }
++
++        // Work
++        VillagerProfession profession = villager.getVillagerData().getProfession();
++        if (profession == VillagerProfession.NONE) {
++            thoughts.add(new Thought("Looking for work", -0.05f));
++        } else if (profession != VillagerProfession.NITWIT) {
++            if (villager.getBrain().getMemory(MemoryModuleType.JOB_SITE).isPresent()) {
++                thoughts.add(new Thought("Has a workstation to call their own", 0.05f));
++            } else {
++                thoughts.add(new Thought("Has no workstation", -0.10f));
++            }
++        }
++
++        // Village mood
++        switch (economy.getMoodState()) {
++            case FESTIVAL -> thoughts.add(new Thought("Celebrating the village festival", 0.15f));
++            case PROTESTING_RIOT -> thoughts.add(new Thought("Angry about conditions in the village", -0.15f));
++            case VIOLENT_RIOT -> thoughts.add(new Thought("Caught up in violent unrest", -0.30f));
++            default -> { }
++        }
++
++        float comfort = 1.0f;
++        for (Thought thought : thoughts) {
++            comfort += thought.delta();
++        }
++        comfort = Mth.clamp(comfort, 0.10f, 2.00f);
++        if (thoughts.size() > MAX_THOUGHTS) {
++            thoughts = new ArrayList<>(thoughts.subList(0, MAX_THOUGHTS));
++        }
++
++        VillagerLog.flush();
++        List<LogLine> log = EconomyDatabaseManager.getVillagerLog(villagerId, MAX_LOG);
++
++        return new Profile(
++                villagerId,
++                VillagerNames.nameFor(villagerId),
++                BuiltInRegistries.VILLAGER_PROFESSION.getKey(profession),
++                villager.getVillagerData().getLevel(),
++                villager.getVillagerXp(),
++                comfort,
++                moodLabel(comfort),
++                thoughts,
++                log
++        );
++    }
++
++    public static String moodLabel(float comfort) {
++        if (comfort < 0.70f) return "Miserable";
++        if (comfort < 0.90f) return "Unhappy";
++        if (comfort < 1.10f) return "Content";
++        if (comfort < 1.30f) return "Happy";
++        return "Joyful";
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java b/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java
+@@ -0,0 +1,203 @@
++package com.create.EmeraldTycoon.menu;
++
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.economy.VillagerProfiler;
++import com.create.EmeraldTycoon.economy.VillagerRoster;
++import com.create.EmeraldTycoon.network.JobsPayload;
++import com.create.EmeraldTycoon.network.ManagementSyncPayload;
++import com.create.EmeraldTycoon.network.VillagerListPayload;
++import com.create.EmeraldTycoon.network.VillagerProfilePayload;
++import com.create.EmeraldTycoon.registry.ModBlocks;
++import com.create.EmeraldTycoon.registry.ModMenuTypes;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.inventory.AbstractContainerMenu;
++import net.minecraft.world.inventory.ContainerLevelAccess;
++import net.minecraft.world.item.ItemStack;
++import net.neoforged.neoforge.network.PacketDistributor;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.UUID;
++
++/**
++ * Menu of the Village Management Block. It has no item slots; everything is data pushed by the server.
++ * Tabs: Chronicle (villager diary and comfort), Trades (moved here from the General Market) and Jobs.
++ */
++public class ManagementMenu extends AbstractContainerMenu {
++    public static final int TAB_LOG = 0;
++    public static final int TAB_TRADES = 1;
++    public static final int TAB_JOBS = 2;
++
++    private final BlockPos blockPos;     // the Management Block
++    private final BlockPos marketPos;    // the General Market it is linked to
++    private int activeTab = TAB_LOG;
++    private String statusMessage = "";
++
++    // Village header (filled on the client by ManagementSyncPayload)
++    private boolean linked = false;
++    private String villageName = "";
++    private String moodName = "NORMAL";
++    private float comfort = 1.0f;
++    private int villagerCount = 0;
++    private int bedCount = 0;
++    private long fragments = 0L;
++    private boolean exportsBlocked = false;
++
++    private List<VillagerRoster.VillagerInfo> roster = List.of();
++    private Map<UUID, JobsPayload.VillagerJobs> jobs = Map.of();
++    @Nullable
++    private VillagerProfiler.Profile profile;
++
++    public ManagementMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
++        this(containerId, playerInventory, buf.readBlockPos(), buf.readBlockPos());
++    }
++
++    public ManagementMenu(int containerId, Inventory playerInventory, BlockPos blockPos, BlockPos marketPos) {
++        super(ModMenuTypes.MANAGEMENT_MENU.get(), containerId);
++        this.blockPos = blockPos.immutable();
++        this.marketPos = marketPos.immutable();
++    }
++
++    // ------------------------------------------------------------------ server side
++
++    /** Pushes the header, the roster and (on the Jobs tab) the job options to the player. */
++    public void syncToPlayer(ServerPlayer player, @Nullable VillageEconomy economy, ServerLevel level, String status) {
++        this.statusMessage = status != null ? status : "";
++        PacketDistributor.sendToPlayer(player, ManagementSyncPayload.create(economy, this.statusMessage));
++        if (economy == null) {
++            PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, List.of()));
++            return;
++        }
++        PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, VillagerRoster.build(level, marketPos)));
++        if (activeTab == TAB_JOBS) {
++            PacketDistributor.sendToPlayer(player, JobsPayload.build(level, marketPos, economy));
++        }
++    }
++
++    public void sendProfile(ServerPlayer player, ServerLevel level, @Nullable VillageEconomy economy, UUID villagerId) {
++        if (economy == null) {
++            return;
++        }
++        VillagerProfiler.Profile built = VillagerProfiler.build(level, marketPos, economy, villagerId);
++        if (built != null) {
++            PacketDistributor.sendToPlayer(player, new VillagerProfilePayload(built));
++        }
++    }
++
++    // ------------------------------------------------------------------ client side state
++
++    public void applyClientSync(ManagementSyncPayload p) {
++        this.linked = p.linked();
++        this.villageName = p.villageName();
++        this.moodName = p.moodName();
++        this.comfort = p.comfort();
++        this.villagerCount = p.villagerCount();
++        this.bedCount = p.bedCount();
++        this.fragments = p.fragments();
++        this.exportsBlocked = p.exportsBlocked();
++        this.statusMessage = p.status();
++    }
++
++    public void setRoster(List<VillagerRoster.VillagerInfo> roster) {
++        this.roster = roster != null ? List.copyOf(roster) : List.of();
++    }
++
++    public void setJobs(List<JobsPayload.VillagerJobs> list) {
++        Map<UUID, JobsPayload.VillagerJobs> map = new HashMap<>();
++        for (JobsPayload.VillagerJobs v : list) {
++            map.put(v.id(), v);
++        }
++        this.jobs = map;
++    }
++
++    public void setProfile(@Nullable VillagerProfiler.Profile profile) {
++        this.profile = profile;
++    }
++
++    public void setActiveTab(int tab) {
++        this.activeTab = Mth.clamp(tab, TAB_LOG, TAB_JOBS);
++    }
++
++    // ------------------------------------------------------------------ getters
++
++    public BlockPos getBlockPos() {
++        return blockPos;
++    }
++
++    public BlockPos getMarketPos() {
++        return marketPos;
++    }
++
++    public int getActiveTab() {
++        return activeTab;
++    }
++
++    public String getStatusMessage() {
++        return statusMessage;
++    }
++
++    public boolean isLinked() {
++        return linked;
++    }
++
++    public String getVillageName() {
++        return villageName;
++    }
++
++    public String getMoodName() {
++        return moodName;
++    }
++
++    public float getComfort() {
++        return comfort;
++    }
++
++    public int getVillagerCount() {
++        return villagerCount;
++    }
++
++    public int getBedCount() {
++        return bedCount;
++    }
++
++    public long getFragments() {
++        return fragments;
++    }
++
++    public boolean isExportsBlocked() {
++        return exportsBlocked;
++    }
++
++    public List<VillagerRoster.VillagerInfo> getRoster() {
++        return roster;
++    }
++
++    public Map<UUID, JobsPayload.VillagerJobs> getJobs() {
++        return jobs;
++    }
++
++    @Nullable
++    public VillagerProfiler.Profile getProfile() {
++        return profile;
++    }
++
++    // ------------------------------------------------------------------ menu plumbing
++
++    @Override
++    public ItemStack quickMoveStack(Player player, int index) {
++        return ItemStack.EMPTY;
++    }
++
++    @Override
++    public boolean stillValid(Player player) {
++        return stillValid(ContainerLevelAccess.create(player.level(), blockPos), player, ModBlocks.MANAGEMENT_BLOCK.get());
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+@@ -0,0 +1,130 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.economy.BiomePriceManager;
++import com.create.EmeraldTycoon.economy.MarketCategory;
++import com.create.EmeraldTycoon.economy.PriceCatalog;
++import com.create.EmeraldTycoon.economy.ProfessionTables;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.economy.VillagerRoster;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.npc.Villager;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.Comparator;
++import java.util.List;
++import java.util.UUID;
++
++/**
++ * Server -> client: what each working villager can produce and what they are set to produce.
++ * Options include tiers the villager has not reached yet so the screen can show them locked.
++ */
++public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketPayload {
++
++    public static final int MAX_VILLAGERS = 64;
++    public static final int MAX_OPTIONS = 16;
++
++    /** yieldPerDay uses the same formula as the daily simulation (amount x comfort / biome scarcity). */
++    public record JobOption(ResourceLocation item, int tier, float yieldPerDay, int stock) {}
++
++    public record VillagerJobs(UUID id, @Nullable ResourceLocation assigned, List<JobOption> options) {}
++
++    public static final Type<JobsPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "villager_jobs"));
++
++    public static final StreamCodec<FriendlyByteBuf, JobsPayload> STREAM_CODEC =
++            StreamCodec.of(JobsPayload::write, JobsPayload::read);
++
++    public static JobsPayload build(ServerLevel level, BlockPos market, VillageEconomy economy) {
++        MarketCategory.BiomeMultipliers biome = BiomePriceManager.resolve(level.getBiome(market));
++        List<VillagerJobs> out = new ArrayList<>();
++        for (Villager villager : VillagerRoster.nearby(level, market)) {
++            if (out.size() >= MAX_VILLAGERS) {
++                break;
++            }
++            List<ProfessionTables.Entry> all = ProfessionTables.allProducedBy(villager);
++            if (all.isEmpty()) {
++                continue;   // unemployed and nitwits have nothing to choose
++            }
++            int reached = villager.getVillagerData().getLevel();
++            ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
++            ResourceLocation active = null;
++            List<JobOption> options = new ArrayList<>();
++            for (ProfessionTables.Entry entry : all) {
++                if (options.size() >= MAX_OPTIONS) {
++                    break;
++                }
++                ResourceLocation id = BuiltInRegistries.ITEM.getKey(entry.item());
++                float scarcity = biome.forCategory(PriceCatalog.resolve(entry.item()).category());
++                float yield = (float) (entry.amount() * economy.getComfortMultiplier() / scarcity);
++                options.add(new JobOption(id, entry.tier(), yield, economy.getItemStock(id)));
++                if (entry.tier() <= reached && id.equals(assigned)) {
++                    active = id;
++                }
++            }
++            options.sort(Comparator.comparingInt(JobOption::tier));
++            out.add(new VillagerJobs(villager.getUUID(), active, options));
++        }
++        return new JobsPayload(out);
++    }
++
++    private static void write(FriendlyByteBuf buf, JobsPayload payload) {
++        List<VillagerJobs> list = payload.villagers.size() > MAX_VILLAGERS
++                ? payload.villagers.subList(0, MAX_VILLAGERS) : payload.villagers;
++        buf.writeVarInt(list.size());
++        for (VillagerJobs v : list) {
++            buf.writeUUID(v.id());
++            buf.writeBoolean(v.assigned() != null);
++            if (v.assigned() != null) {
++                buf.writeResourceLocation(v.assigned());
++            }
++            List<JobOption> options = v.options().size() > MAX_OPTIONS
++                    ? v.options().subList(0, MAX_OPTIONS) : v.options();
++            buf.writeVarInt(options.size());
++            for (JobOption o : options) {
++                buf.writeResourceLocation(o.item());
++                buf.writeVarInt(o.tier());
++                buf.writeFloat(o.yieldPerDay());
++                buf.writeVarInt(o.stock());
++            }
++        }
++    }
++
++    private static JobsPayload read(FriendlyByteBuf buf) {
++        int count = Math.min(MAX_VILLAGERS, Math.max(0, buf.readVarInt()));
++        List<VillagerJobs> list = new ArrayList<>(count);
++        for (int i = 0; i < count; i++) {
++            UUID id = buf.readUUID();
++            ResourceLocation assigned = buf.readBoolean() ? buf.readResourceLocation() : null;
++            int optionCount = Math.min(MAX_OPTIONS, Math.max(0, buf.readVarInt()));
++            List<JobOption> options = new ArrayList<>(optionCount);
++            for (int j = 0; j < optionCount; j++) {
++                options.add(new JobOption(buf.readResourceLocation(), buf.readVarInt(), buf.readFloat(), buf.readVarInt()));
++            }
++            list.add(new VillagerJobs(id, assigned, options));
++        }
++        return new JobsPayload(list);
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleClient(JobsPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
++                menu.setJobs(payload.villagers);
++            }
++        });
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/ManagementActionPayload.java b/src/main/java/com/create/EmeraldTycoon/network/ManagementActionPayload.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/ManagementActionPayload.java
+@@ -0,0 +1,75 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import java.util.UUID;
++
++/** Client -> server: tab changes, refreshes and "send me this villager's chronicle". */
++public record ManagementActionPayload(ActionType action, int tab, UUID subject) implements CustomPacketPayload {
++
++    public enum ActionType {
++        SELECT_TAB,
++        REFRESH,
++        REQUEST_PROFILE
++    }
++
++    /** Used when the action does not concern a particular villager. */
++    public static final UUID NO_SUBJECT = new UUID(0L, 0L);
++
++    public static final Type<ManagementActionPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "management_action"));
++
++    public static final StreamCodec<FriendlyByteBuf, ManagementActionPayload> STREAM_CODEC =
++            StreamCodec.of(ManagementActionPayload::write, ManagementActionPayload::read);
++
++    private static void write(FriendlyByteBuf buf, ManagementActionPayload payload) {
++        buf.writeEnum(payload.action);
++        buf.writeVarInt(payload.tab);
++        buf.writeUUID(payload.subject);
++    }
++
++    private static ManagementActionPayload read(FriendlyByteBuf buf) {
++        return new ManagementActionPayload(buf.readEnum(ActionType.class), buf.readVarInt(), buf.readUUID());
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleServer(ManagementActionPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (!(context.player() instanceof ServerPlayer player)
++                    || !(player.containerMenu instanceof ManagementMenu menu)
++                    || !menu.stillValid(player)) {
++                return;
++            }
++            ServerLevel level = player.serverLevel();
++            BlockPos market = menu.getMarketPos();
++            if (!level.isLoaded(market) || !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity marketBE)) {
++                return;
++            }
++
++            VillageEconomy economy = marketBE.syncAndGetEconomy(level);   // null when the village is gone
++            switch (payload.action) {
++                case SELECT_TAB -> {
++                    menu.setActiveTab(payload.tab);
++                    menu.syncToPlayer(player, economy, level, "");
++                }
++                case REFRESH -> menu.syncToPlayer(player, economy, level, menu.getStatusMessage());
++                case REQUEST_PROFILE -> menu.sendProfile(player, level, economy, payload.subject);
++            }
++        });
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/ManagementSyncPayload.java b/src/main/java/com/create/EmeraldTycoon/network/ManagementSyncPayload.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/ManagementSyncPayload.java
+@@ -0,0 +1,80 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import javax.annotation.Nullable;
++
++/** Server -> client: the village summary line shown above every Management tab. */
++public record ManagementSyncPayload(
++        boolean linked,
++        String villageName,
++        String moodName,
++        float comfort,
++        int villagerCount,
++        int bedCount,
++        long fragments,
++        boolean exportsBlocked,
++        String status
++) implements CustomPacketPayload {
++
++    public static final Type<ManagementSyncPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "management_sync"));
++
++    public static final StreamCodec<FriendlyByteBuf, ManagementSyncPayload> STREAM_CODEC =
++            StreamCodec.of(ManagementSyncPayload::write, ManagementSyncPayload::read);
++
++    public static ManagementSyncPayload create(@Nullable VillageEconomy economy, String status) {
++        if (economy == null) {
++            return new ManagementSyncPayload(false, "No linked village", "NORMAL", 1.0f, 0, 0, 0L, false, status);
++        }
++        return new ManagementSyncPayload(
++                true,
++                "Village #" + economy.getVillageId().toString().substring(0, 8),
++                economy.getMoodState().name(),
++                economy.getComfortMultiplier(),
++                economy.getVillagerCount(),
++                economy.getBedCount(),
++                economy.getEmeraldFragments(),
++                economy.areExportsBlocked(),
++                status
++        );
++    }
++
++    private static void write(FriendlyByteBuf buf, ManagementSyncPayload p) {
++        buf.writeBoolean(p.linked);
++        buf.writeUtf(p.villageName);
++        buf.writeUtf(p.moodName);
++        buf.writeFloat(p.comfort);
++        buf.writeVarInt(p.villagerCount);
++        buf.writeVarInt(p.bedCount);
++        buf.writeLong(p.fragments);
++        buf.writeBoolean(p.exportsBlocked);
++        buf.writeUtf(p.status != null ? p.status : "");
++    }
++
++    private static ManagementSyncPayload read(FriendlyByteBuf buf) {
++        return new ManagementSyncPayload(
++                buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readFloat(),
++                buf.readVarInt(), buf.readVarInt(), buf.readLong(), buf.readBoolean(), buf.readUtf());
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleClient(ManagementSyncPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
++                menu.applyClientSync(payload);
++            }
++        });
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java b/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java
+@@ -0,0 +1,123 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
++import com.create.EmeraldTycoon.economy.ProfessionTables;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.economy.VillagerRoster;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.npc.Villager;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.UUID;
++
++/**
++ * Client -> server: choose what a villager produces each day.
++ * An empty item means "back to a random pick". With applyToProfession the choice is copied to every
++ * villager of the same profession in the village (each one still has to have the tier unlocked).
++ */
++public record SetJobPayload(UUID villagerId, String item, boolean applyToProfession) implements CustomPacketPayload {
++
++    public static final Type<SetJobPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "set_job"));
++
++    public static final StreamCodec<FriendlyByteBuf, SetJobPayload> STREAM_CODEC =
++            StreamCodec.of(SetJobPayload::write, SetJobPayload::read);
++
++    private static void write(FriendlyByteBuf buf, SetJobPayload payload) {
++        buf.writeUUID(payload.villagerId);
++        buf.writeUtf(payload.item, 256);
++        buf.writeBoolean(payload.applyToProfession);
++    }
++
++    private static SetJobPayload read(FriendlyByteBuf buf) {
++        return new SetJobPayload(buf.readUUID(), buf.readUtf(256), buf.readBoolean());
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleServer(SetJobPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (!(context.player() instanceof ServerPlayer player)
++                    || !(player.containerMenu instanceof ManagementMenu menu)
++                    || !menu.stillValid(player)) {
++                return;
++            }
++            ServerLevel level = player.serverLevel();
++            BlockPos market = menu.getMarketPos();
++            if (!level.isLoaded(market) || !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity marketBE)) {
++                return;
++            }
++            VillageEconomy economy = marketBE.syncAndGetEconomy(level);
++            if (economy == null) {
++                return;
++            }
++            Villager target = VillagerRoster.find(level, market, payload.villagerId);
++            if (target == null) {
++                menu.syncToPlayer(player, economy, level, "That villager isn't nearby any more.");
++                return;
++            }
++
++            ResourceLocation item = null;
++            if (!payload.item.isEmpty()) {
++                item = ResourceLocation.tryParse(payload.item);
++                if (item == null) {
++                    return;
++                }
++            }
++
++            List<Villager> targets = new ArrayList<>();
++            if (payload.applyToProfession) {
++                for (Villager v : VillagerRoster.nearby(level, market)) {
++                    if (v.getVillagerData().getProfession() == target.getVillagerData().getProfession()) {
++                        targets.add(v);
++                    }
++                }
++            } else {
++                targets.add(target);
++            }
++
++            int changed = 0;
++            for (Villager v : targets) {
++                if (item != null && !isUnlocked(v, item)) {
++                    continue;
++                }
++                economy.setJobAssignment(v.getUUID(), item);
++                changed++;
++            }
++
++            String status;
++            if (changed == 0) {
++                status = "That item isn't unlocked yet.";
++            } else if (item == null) {
++                status = "Back to a random pick for " + changed + (changed == 1 ? " villager." : " villagers.");
++            } else {
++                status = changed + (changed == 1 ? " villager" : " villagers") + " will now make "
++                        + BuiltInRegistries.ITEM.get(item).getDescription().getString() + ".";
++            }
++            menu.syncToPlayer(player, economy, level, status);
++        });
++    }
++
++    private static boolean isUnlocked(Villager villager, ResourceLocation item) {
++        for (ProfessionTables.Entry entry : ProfessionTables.producedBy(villager)) {
++            if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(item)) {
++                return true;
++            }
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/VillagerProfilePayload.java b/src/main/java/com/create/EmeraldTycoon/network/VillagerProfilePayload.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/VillagerProfilePayload.java
+@@ -0,0 +1,89 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.economy.VillagerProfiler;
++import com.create.EmeraldTycoon.economy.VillagerProfiler.LogLine;
++import com.create.EmeraldTycoon.economy.VillagerProfiler.Profile;
++import com.create.EmeraldTycoon.economy.VillagerProfiler.Thought;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Server -> client: one villager's thoughts, comfort and diary (the "Chronicle" tab). */
++public record VillagerProfilePayload(Profile profile) implements CustomPacketPayload {
++
++    public static final Type<VillagerProfilePayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "villager_profile"));
++
++    public static final StreamCodec<FriendlyByteBuf, VillagerProfilePayload> STREAM_CODEC =
++            StreamCodec.of(VillagerProfilePayload::write, VillagerProfilePayload::read);
++
++    private static void write(FriendlyByteBuf buf, VillagerProfilePayload payload) {
++        Profile p = payload.profile;
++        buf.writeUUID(p.id());
++        buf.writeUtf(p.name());
++        buf.writeResourceLocation(p.professionId());
++        buf.writeVarInt(p.level());
++        buf.writeVarInt(p.xp());
++        buf.writeFloat(p.comfort());
++        buf.writeUtf(p.moodLabel());
++
++        List<Thought> thoughts = p.thoughts().size() > VillagerProfiler.MAX_THOUGHTS
++                ? p.thoughts().subList(0, VillagerProfiler.MAX_THOUGHTS) : p.thoughts();
++        buf.writeVarInt(thoughts.size());
++        for (Thought t : thoughts) {
++            buf.writeUtf(t.text());
++            buf.writeFloat(t.delta());
++        }
++
++        List<LogLine> log = p.log().size() > VillagerProfiler.MAX_LOG
++                ? p.log().subList(0, VillagerProfiler.MAX_LOG) : p.log();
++        buf.writeVarInt(log.size());
++        for (LogLine line : log) {
++            buf.writeVarInt(line.day());
++            buf.writeUtf(line.text());
++        }
++    }
++
++    private static VillagerProfilePayload read(FriendlyByteBuf buf) {
++        var id = buf.readUUID();
++        String name = buf.readUtf();
++        ResourceLocation profession = buf.readResourceLocation();
++        int level = buf.readVarInt();
++        int xp = buf.readVarInt();
++        float comfort = buf.readFloat();
++        String mood = buf.readUtf();
++
++        int thoughtCount = Math.min(VillagerProfiler.MAX_THOUGHTS, Math.max(0, buf.readVarInt()));
++        List<Thought> thoughts = new ArrayList<>(thoughtCount);
++        for (int i = 0; i < thoughtCount; i++) {
++            thoughts.add(new Thought(buf.readUtf(), buf.readFloat()));
++        }
++
++        int logCount = Math.min(VillagerProfiler.MAX_LOG, Math.max(0, buf.readVarInt()));
++        List<LogLine> log = new ArrayList<>(logCount);
++        for (int i = 0; i < logCount; i++) {
++            log.add(new LogLine(buf.readVarInt(), buf.readUtf()));
++        }
++        return new VillagerProfilePayload(new Profile(id, name, profession, level, xp, comfort, mood, thoughts, log));
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleClient(VillagerProfilePayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
++                menu.setProfile(payload.profile);
++            }
++        });
++    }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/blockstates/management_block.json b/src/main/resources/assets/emeraldtycoon/blockstates/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/blockstates/management_block.json
+@@ -0,0 +1,7 @@
++{
++  "variants": {
++    "": {
++      "model": "emeraldtycoon:block/management_block"
++    }
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/items/management_block.json b/src/main/resources/assets/emeraldtycoon/items/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/items/management_block.json
+@@ -0,0 +1,6 @@
++{
++  "model": {
++    "type": "minecraft:model",
++    "model": "emeraldtycoon:block/management_block"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/models/block/management_block.json b/src/main/resources/assets/emeraldtycoon/models/block/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/block/management_block.json
+@@ -0,0 +1,8 @@
++{
++  "parent": "minecraft:block/cube_bottom_top",
++  "textures": {
++    "top": "minecraft:block/cartography_table_top",
++    "side": "minecraft:block/cartography_table_side3",
++    "bottom": "minecraft:block/dark_oak_planks"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/models/item/management_block.json b/src/main/resources/assets/emeraldtycoon/models/item/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/item/management_block.json
+@@ -0,0 +1,3 @@
++{
++  "parent": "emeraldtycoon:block/management_block"
++}
+diff --git a/src/main/resources/data/emeraldtycoon/loot_table/blocks/management_block.json b/src/main/resources/data/emeraldtycoon/loot_table/blocks/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/loot_table/blocks/management_block.json
+@@ -0,0 +1,21 @@
++{
++  "type": "minecraft:block",
++  "pools": [
++    {
++      "rolls": 1.0,
++      "bonus_rolls": 0.0,
++      "entries": [
++        {
++          "type": "minecraft:item",
++          "name": "emeraldtycoon:management_block"
++        }
++      ],
++      "conditions": [
++        {
++          "condition": "minecraft:survives_explosion"
++        }
++      ]
++    }
++  ],
++  "random_sequence": "emeraldtycoon:blocks/management_block"
++}
+diff --git a/src/main/resources/data/emeraldtycoon/recipe/management_block.json b/src/main/resources/data/emeraldtycoon/recipe/management_block.json
+new file mode 100644
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/recipe/management_block.json
+@@ -0,0 +1,19 @@
++{
++  "type": "minecraft:crafting_shaped",
++  "category": "misc",
++  "pattern": [
++    "EBE",
++    "PMP",
++    "PPP"
++  ],
++  "key": {
++    "E": { "item": "minecraft:emerald" },
++    "B": { "item": "minecraft:book" },
++    "P": { "tag": "minecraft:planks" },
++    "M": { "item": "emeraldtycoon:general_market" }
++  },
++  "result": {
++    "id": "emeraldtycoon:management_block",
++    "count": 1
++  }
++}

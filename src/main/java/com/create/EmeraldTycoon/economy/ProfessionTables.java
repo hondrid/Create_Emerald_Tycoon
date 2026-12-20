@@ -78,6 +78,11 @@ public final class ProfessionTables {
         return unlocked(tableFor(villager).produces(), villager);
     }
 
+    /** Everything the profession can ever produce, including tiers this villager has not reached yet. */
+    public static List<Entry> allProducedBy(Villager villager) {
+        return tableFor(villager).produces();
+    }
+
     /** Vanilla: "farmer.json". Modded: "modid.profession.json". */
     private static Table tableFor(Villager villager) {
         ResourceLocation id = BuiltInRegistries.VILLAGER_PROFESSION.getKey(villager.getVillagerData().getProfession());

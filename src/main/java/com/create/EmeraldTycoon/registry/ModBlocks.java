@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.block.GeneralMarketBlock;
 import com.create.EmeraldTycoon.block.ImportBlock;
+import com.create.EmeraldTycoon.block.ManagementBlock;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -51,6 +52,15 @@ public final class ModBlocks {
                     .instrument(NoteBlockInstrument.IRON_XYLOPHONE)
                     .strength(3.0f, 6.0f)
                     .sound(SoundType.METAL))
+    );
+
+    public static final DeferredBlock<ManagementBlock> MANAGEMENT_BLOCK = registerBlockWithItem(
+            "management_block",
+            props -> new ManagementBlock(props
+                    .mapColor(MapColor.WOOD)
+                    .instrument(NoteBlockInstrument.BASS)
+                    .strength(2.5f, 6.0f)
+                    .sound(SoundType.WOOD))
     );
 
     private ModBlocks() {}
