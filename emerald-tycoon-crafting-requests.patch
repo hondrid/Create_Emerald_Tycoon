@@ -1,0 +1,2021 @@
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java b/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java
+index 09c354a..7da383e 100644
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/ManagementScreen.java
+@@ -12,13 +12,14 @@ import net.neoforged.neoforge.network.PacketDistributor;
+ 
+ import java.util.Locale;
+ 
+-/** Village Management screen: Chronicle, Trades and Jobs tabs over a shared village summary. */
++/** Village Management screen: Chronicle, Trades, Jobs and Requests tabs over a shared village summary. */
+ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+ 
+     private enum Tab {
+         LOG(ManagementMenu.TAB_LOG, "Chronicle"),
+         TRADES(ManagementMenu.TAB_TRADES, "Trades"),
+-        JOBS(ManagementMenu.TAB_JOBS, "Jobs");
++        JOBS(ManagementMenu.TAB_JOBS, "Jobs"),
++        REQUESTS(ManagementMenu.TAB_REQUESTS, "Requests");
+ 
+         final int index;
+         final String label;
+@@ -44,6 +45,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+     private VillagerLogPanel logPanel;
+     private VillagerPanel tradesPanel;
+     private JobsPanel jobsPanel;
++    private RequestsPanel requestsPanel;
+     private int refreshTicks = 0;
+ 
+     public ManagementScreen(ManagementMenu menu, Inventory inventory, Component title) {
+@@ -62,11 +64,12 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+             logPanel = new VillagerLogPanel(this.font, this.menu);
+             tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
+             jobsPanel = new JobsPanel(this.font, this.menu);
++            requestsPanel = new RequestsPanel(this.font, this.menu, this.playerInventory);
+         }
+         for (Tab tab : Tab.values()) {
+             tabButtons[tab.ordinal()] = addRenderableWidget(
+                     Button.builder(Component.literal(tab.label), btn -> selectTab(tab))
+-                            .bounds(this.leftPos + 8 + tab.ordinal() * 62, this.topPos + 18, 60, 14)
++                            .bounds(this.leftPos + 8 + tab.ordinal() * 60, this.topPos + 18, 58, 14)
+                             .build());
+         }
+         applyTabButtonState();
+@@ -93,7 +96,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+     @Override
+     protected void containerTick() {
+         super.containerTick();
+-        int interval = activeTab == Tab.TRADES ? 20 : 60;
++        int interval = activeTab == Tab.TRADES ? 20 : activeTab == Tab.REQUESTS ? 40 : 60;
+         if (++refreshTicks >= interval) {
+             refreshTicks = 0;
+             PacketDistributor.sendToServer(new ManagementActionPayload(
+@@ -101,6 +104,8 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+         }
+         if (activeTab == Tab.LOG && logPanel != null) {
+             logPanel.tick();
++        } else if (activeTab == Tab.REQUESTS && requestsPanel != null) {
++            requestsPanel.tick();
+         }
+     }
+ 
+@@ -129,6 +134,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+             case LOG -> logPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
+             case TRADES -> tradesPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
+             case JOBS -> jobsPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
++            case REQUESTS -> requestsPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
+         }
+ 
+         String status = this.menu.getStatusMessage();
+@@ -149,6 +155,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+         switch (activeTab) {
+             case TRADES -> tradesPanel.renderTooltip(g, mouseX, mouseY);
+             case JOBS -> jobsPanel.renderTooltip(g, mouseX, mouseY);
++            case REQUESTS -> requestsPanel.renderTooltip(g, mouseX, mouseY);
+             default -> { }
+         }
+         renderTooltip(g, mouseX, mouseY);
+@@ -160,6 +167,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+             case LOG -> logPanel.mouseClicked(mouseX, mouseY, button);
+             case TRADES -> tradesPanel.mouseClicked(mouseX, mouseY, button);
+             case JOBS -> jobsPanel.mouseClicked(mouseX, mouseY, button);
++            case REQUESTS -> requestsPanel.mouseClicked(mouseX, mouseY, button);
+         };
+         return handled || super.mouseClicked(mouseX, mouseY, button);
+     }
+@@ -170,7 +178,25 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
+             case LOG -> logPanel.mouseScrolled(mouseX, mouseY, scrollY);
+             case TRADES -> tradesPanel.mouseScrolled(mouseX, mouseY, scrollY);
+             case JOBS -> jobsPanel.mouseScrolled(mouseX, mouseY, scrollY);
++            case REQUESTS -> requestsPanel.mouseScrolled(mouseX, mouseY, scrollY);
+         };
+         return handled || super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+     }
++
++    /** The Requests search box takes keystrokes while it has focus (so typing "e" doesn't close the screen). */
++    @Override
++    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
++        if (activeTab == Tab.REQUESTS && requestsPanel.keyPressed(keyCode, scanCode, modifiers)) {
++            return true;
++        }
++        return super.keyPressed(keyCode, scanCode, modifiers);
++    }
++
++    @Override
++    public boolean charTyped(char codePoint, int modifiers) {
++        if (activeTab == Tab.REQUESTS && requestsPanel.charTyped(codePoint, modifiers)) {
++            return true;
++        }
++        return super.charTyped(codePoint, modifiers);
++    }
+ }
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/RequestsPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/RequestsPanel.java
+new file mode 100644
+index 0000000..996a602
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/RequestsPanel.java
+@@ -0,0 +1,606 @@
++package com.create.EmeraldTycoon.client.screen;
++
++import com.create.EmeraldTycoon.economy.CraftingCatalog;
++import com.create.EmeraldTycoon.economy.RequestBlacklist;
++import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
++import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import com.create.EmeraldTycoon.network.RequestActionPayload;
++import com.create.EmeraldTycoon.network.RequestQuotePayload;
++import com.create.EmeraldTycoon.network.RequestsPayload;
++import com.create.EmeraldTycoon.network.RequestsPayload.RequestInfo;
++import net.minecraft.ChatFormatting;
++import net.minecraft.Util;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.gui.Font;
++import net.minecraft.client.gui.GuiGraphics;
++import net.minecraft.client.gui.components.EditBox;
++import net.minecraft.client.gui.screens.Screen;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.network.chat.Component;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.item.Item;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import net.neoforged.neoforge.network.PacketDistributor;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.Comparator;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.UUID;
++
++/**
++ * Requests tab: ask a villager to craft something. Pick a villager on the left, then browse or search every
++ * crafting-grid item the server allows. The villager crafts it over the next days using the VILLAGE STOCK as
++ * ingredients and the result goes back into the stock; the player pays an emerald fee up front.
++ *
++ * "New order" places an order; "Queue" lists every open order in the village (so orders for a villager who has
++ * died can still be seen and cancelled).
++ */
++final class RequestsPanel {
++    private static final int COLS = 8;
++    private static final int SLOT = 18;
++    private static final int ROWS = 3;
++    private static final int QUEUE_H = 20;
++    private static final int MAX_TILES = 6;
++
++    private static final int MODE_Y = 24;
++    private static final int SEARCH_Y = 37;
++    private static final int GRID_Y = 51;
++    private static final int PREVIEW_Y = 108;
++    private static final int TILE_Y = 126;
++    private static final int TILE_W = 26;
++    private static final int CTRL_Y = 153;
++    private static final int QUEUE_Y = 38;
++
++    private enum Mode { NEW, QUEUE }
++
++    private record Entry(ResourceLocation id, ItemStack stack, String name, String key,
++                         List<CraftingCatalog.Recipe> recipes) {}
++
++    private final Font font;
++    private final ManagementMenu menu;
++    private final Inventory inventory;
++    private final RosterList list;
++    private final EditBox search;
++
++    private Mode mode = Mode.NEW;
++    @Nullable
++    private List<String> builtBlacklist;
++    private List<Entry> all = List.of();
++    private List<Entry> filtered = List.of();
++    @Nullable
++    private String lastQuery;
++    @Nullable
++    private RequestsPayload stockFor;
++    private Map<ResourceLocation, Integer> stock = Map.of();
++
++    private double gridScroll = 0.0;
++    private double queueScroll = 0.0;
++    @Nullable
++    private ResourceLocation selected;
++    private int crafts = 1;
++    @Nullable
++    private String quoteKey;
++
++    private int px, py, pw, ph;
++    private ItemStack hoverStack = ItemStack.EMPTY;
++    @Nullable
++    private List<Component> hoverTip;
++
++    RequestsPanel(Font font, ManagementMenu menu, Inventory inventory) {
++        this.font = font;
++        this.menu = menu;
++        this.inventory = inventory;
++        this.list = new RosterList(font, menu, v -> {
++            String path = v.professionId().getPath();
++            return !path.equals("none") && !path.equals("nitwit");
++        });
++        this.search = new EditBox(font, 0, 0, 100, 12, Component.literal("Search"));
++        this.search.setMaxLength(40);
++        this.search.setHint(Component.literal("Search craftable items"));
++    }
++
++    /** Asks the server to price the current selection whenever the item or quantity changes. */
++    void tick() {
++        if (menu.getRequests() == null || selected == null) {
++            return;
++        }
++        String key = selected + "x" + crafts;
++        if (!key.equals(quoteKey)) {
++            quoteKey = key;
++            PacketDistributor.sendToServer(RequestActionPayload.quote(selected, crafts));
++        }
++    }
++
++    // ------------------------------------------------------------------ data
++
++    private void ensureData() {
++        RequestsPayload info = menu.getRequests();
++        if (info == null) {
++            return;
++        }
++        if (info != stockFor) {
++            Map<ResourceLocation, Integer> map = new HashMap<>();
++            for (RequestsPayload.StockEntry s : info.stock()) {
++                map.put(s.item(), s.count());
++            }
++            stock = map;
++            stockFor = info;
++        }
++        if (builtBlacklist == null || !builtBlacklist.equals(info.blacklist())) {
++            Minecraft mc = Minecraft.getInstance();
++            if (mc.level == null) {
++                return;
++            }
++            List<Entry> entries = new ArrayList<>();
++            for (Map.Entry<ResourceLocation, List<CraftingCatalog.Recipe>> e
++                    : CraftingCatalog.index(mc.level.getRecipeManager(), mc.level.registryAccess()).entrySet()) {
++                Item item = BuiltInRegistries.ITEM.get(e.getKey());
++                if (item == Items.AIR || RequestBlacklist.matches(info.blacklist(), item)) {
++                    continue;
++                }
++                ItemStack stack = new ItemStack(item);
++                String name = stack.getHoverName().getString();
++                entries.add(new Entry(e.getKey(), stack, name,
++                        (name + " " + e.getKey()).toLowerCase(Locale.ROOT), e.getValue()));
++            }
++            entries.sort(Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER));
++            all = entries;
++            builtBlacklist = new ArrayList<>(info.blacklist());
++            lastQuery = null;
++        }
++        String query = search.getValue().trim().toLowerCase(Locale.ROOT);
++        if (!query.equals(lastQuery)) {
++            List<Entry> result = new ArrayList<>();
++            for (Entry entry : all) {
++                if (query.isEmpty() || entry.key().contains(query)) {
++                    result.add(entry);
++                }
++            }
++            filtered = result;
++            lastQuery = query;
++            gridScroll = 0.0;
++        }
++    }
++
++    @Nullable
++    private Entry selectedEntry() {
++        if (selected == null) {
++            return null;
++        }
++        for (Entry entry : all) {
++            if (entry.id().equals(selected)) {
++                return entry;
++            }
++        }
++        return null;
++    }
++
++    @Nullable
++    private RequestQuotePayload currentQuote() {
++        RequestQuotePayload quote = menu.getQuote();
++        return quote != null && quote.item().equals(selected) && quote.crafts() == crafts ? quote : null;
++    }
++
++    /** Total village stock across the items this ingredient accepts, like the server counts it. */
++    private int stockOf(CraftingCatalog.Req req) {
++        long total = 0L;
++        for (ResourceLocation option : req.options()) {
++            total += stock.getOrDefault(option, 0);
++        }
++        return (int) Math.min(total, Integer.MAX_VALUE);
++    }
++
++    private static String nameOf(ResourceLocation id) {
++        return new ItemStack(BuiltInRegistries.ITEM.get(id)).getHoverName().getString();
++    }
++
++    private static int openFor(RequestsPayload info, UUID villagerId) {
++        int count = 0;
++        for (RequestInfo r : info.requests()) {
++            if (r.villagerId().equals(villagerId)) {
++                count++;
++            }
++        }
++        return count;
++    }
++
++    // ------------------------------------------------------------------ rendering
++
++    void render(GuiGraphics g, int x, int y, int w, int h, int mouseX, int mouseY) {
++        px = x;
++        py = y;
++        pw = w;
++        ph = h;
++        hoverStack = ItemStack.EMPTY;
++        hoverTip = null;
++        list.render(g, x, y, h, mouseX, mouseY);
++
++        int dx = x + RosterList.WIDTH + 4;
++        int dw = w - RosterList.WIDTH - 4;
++        g.fill(dx, y, dx + dw, y + h, PanelText.BG);
++        g.renderOutline(dx, y, dw, h, PanelText.BORDER);
++
++        VillagerInfo sel = list.selectedInfo();
++        RequestsPayload info = menu.getRequests();
++        if (sel == null) {
++            g.drawString(font, "No villager with a profession", dx + 4, y + 4, PanelText.MUTED, false);
++            return;
++        }
++        g.drawString(font, PanelText.fit(font, sel.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
++        if (info == null) {
++            g.drawString(font, "Loading...", dx + 4, y + 13, PanelText.MUTED, false);
++            return;
++        }
++        if (!info.enabled()) {
++            g.drawString(font, PanelText.fit(font, "Requests are turned off on this server.", dw - 8),
++                    dx + 4, y + 13, PanelText.WARN, false);
++            return;
++        }
++        ensureData();
++
++        int queued = openFor(info, sel.id());
++        String sub = PanelText.professionLabel(sel.professionId()) + "  Lv " + sel.level()
++                + "  Orders " + queued + "/" + info.maxQueue();
++        g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
++
++        button(g, dx + 4, y + MODE_Y, 56, 11, "New order", mode == Mode.NEW, true, mouseX, mouseY);
++        button(g, dx + 64, y + MODE_Y, 76, 11, "Queue (" + info.requests().size() + ")", mode == Mode.QUEUE, true, mouseX, mouseY);
++
++        if (mode == Mode.NEW) {
++            renderNew(g, dx, dw, y, sel, info, queued, mouseX, mouseY);
++        } else {
++            renderQueue(g, dx, dw, y, h, info, mouseX, mouseY);
++        }
++    }
++
++    private void renderNew(GuiGraphics g, int dx, int dw, int y, VillagerInfo sel, RequestsPayload info,
++                           int queued, int mouseX, int mouseY) {
++        search.setX(dx + 4);
++        search.setY(y + SEARCH_Y);
++        search.setWidth(dw - 8);
++        search.render(g, mouseX, mouseY, 0.0f);
++
++        // Item grid
++        int gx = dx + 4;
++        int gy = y + GRID_Y;
++        int totalRows = (filtered.size() + COLS - 1) / COLS;
++        gridScroll = Mth.clamp(gridScroll, 0.0, Math.max(0, totalRows - ROWS));
++        int firstRow = (int) Math.round(gridScroll);
++        for (int row = 0; row < ROWS; row++) {
++            for (int col = 0; col < COLS; col++) {
++                int idx = (firstRow + row) * COLS + col;
++                int sx = gx + col * SLOT;
++                int sy = gy + row * SLOT;
++                boolean hover = mouseX >= sx && mouseX < sx + SLOT && mouseY >= sy && mouseY < sy + SLOT;
++                Entry entry = idx < filtered.size() ? filtered.get(idx) : null;
++                boolean chosen = entry != null && entry.id().equals(selected);
++                g.fill(sx, sy, sx + SLOT - 1, sy + SLOT - 1,
++                        chosen ? 0x663CCB7F : hover && entry != null ? 0x443CCB7F : 0xFF14181D);
++                g.renderOutline(sx, sy, SLOT - 1, SLOT - 1, PanelText.BORDER);
++                if (entry != null) {
++                    g.renderItem(entry.stack(), sx + 1, sy + 1);
++                    if (hover) {
++                        hoverStack = entry.stack();
++                    }
++                }
++            }
++        }
++        if (totalRows > ROWS) {
++            int trackX = gx + COLS * SLOT + 2;
++            int trackH = ROWS * SLOT - 1;
++            g.fill(trackX, gy, trackX + 4, gy + trackH, 0xFF14181D);
++            int thumbH = Math.max(8, Math.round(trackH * (ROWS / (float) totalRows)));
++            int thumbY = gy + Math.round((float) (gridScroll / (totalRows - ROWS)) * (trackH - thumbH));
++            g.fill(trackX, thumbY, trackX + 4, thumbY + thumbH, 0xFF3CCB7F);
++        }
++        if (filtered.isEmpty() && builtBlacklist != null) {
++            g.drawString(font, "Nothing matches", gx + 4, gy + 4, PanelText.MUTED, false);
++        }
++
++        Entry entry = selectedEntry();
++        if (entry == null) {
++            g.drawString(font, PanelText.fit(font, "Pick an item to order. Ingredients come from", dw - 8),
++                    dx + 4, y + PREVIEW_Y + 2, PanelText.MUTED, false);
++            g.drawString(font, PanelText.fit(font, "the village stock; you pay a fee in emeralds.", dw - 8),
++                    dx + 4, y + PREVIEW_Y + 12, PanelText.MUTED, false);
++            return;
++        }
++
++        // Preview: item, units per craft and the fee
++        RequestQuotePayload quote = currentQuote();
++        int perCraft = entry.recipes().get(0).resultCount();
++        g.renderItem(entry.stack(), dx + 4, y + PREVIEW_Y);
++        String fee;
++        int feeColor = PanelText.MUTED;
++        boolean affordable = false;
++        if (quote == null) {
++            fee = "Fee ...";
++        } else if (!quote.problem().isEmpty()) {
++            fee = "";
++        } else {
++            long balance = GeneralMarketMenu.countPlayerEmeraldFragments(inventory.player);
++            affordable = balance >= quote.fee();
++            fee = quote.fee() == 0L ? "Free" : "Fee " + GeneralMarketMenu.formatFragments(quote.fee());
++            feeColor = affordable ? PanelText.ACCENT : PanelText.BAD;
++        }
++        int feeW = font.width(fee);
++        g.drawString(font, PanelText.fit(font, entry.name(), dw - 32 - feeW), dx + 24, y + PREVIEW_Y, PanelText.TEXT, false);
++        g.drawString(font, "Makes " + (perCraft * crafts) + " (" + perCraft + " per craft)", dx + 24, y + PREVIEW_Y + 9, PanelText.MUTED, false);
++        if (!fee.isEmpty()) {
++            g.drawString(font, fee, dx + dw - 4 - feeW, y + PREVIEW_Y, feeColor, false);
++        }
++
++        // Ingredients, taken from the village stock
++        if (quote != null && !quote.problem().isEmpty()) {
++            g.drawString(font, PanelText.fit(font, quote.problem(), dw - 8), dx + 4, y + TILE_Y + 8, PanelText.WARN, false);
++        } else {
++            List<CraftingCatalog.Req> reqs = entry.recipes().get(0).reqs();
++            for (int i = 0; i < reqs.size() && i < MAX_TILES; i++) {
++                CraftingCatalog.Req req = reqs.get(i);
++                int tx = dx + 4 + i * TILE_W;
++                int ty = y + TILE_Y;
++                long need = (long) req.count() * crafts;
++                int have = stockOf(req);
++                ResourceLocation shown = req.options().get((int) ((Util.getMillis() / 1000L) % req.options().size()));
++                g.renderItem(new ItemStack(BuiltInRegistries.ITEM.get(shown)), tx + 5, ty);
++                String text = have + "/" + need;
++                float scale = 0.75f;
++                int textW = Math.round(font.width(text) * scale);
++                g.pose().pushPose();
++                g.pose().translate(tx + (TILE_W - textW) / 2.0f, ty + 17, 0);
++                g.pose().scale(scale, scale, 1.0f);
++                g.drawString(font, text, 0, 0, have >= need ? PanelText.ACCENT : PanelText.BAD, false);
++                g.pose().popPose();
++                if (mouseX >= tx && mouseX < tx + TILE_W && mouseY >= ty && mouseY < ty + 26) {
++                    hoverTip = tileTooltip(req, need, have, entry.recipes().size());
++                }
++            }
++            if (reqs.size() > MAX_TILES) {
++                g.drawString(font, "+" + (reqs.size() - MAX_TILES), dx + dw - 4 - font.width("+" + (reqs.size() - MAX_TILES)),
++                        y + TILE_Y + 8, PanelText.MUTED, false);
++            }
++        }
++
++        // Quantity and order button
++        int cy = y + CTRL_Y;
++        button(g, dx + 4, cy, 12, 12, "-", false, crafts > 1, mouseX, mouseY);
++        String amount = crafts + " craft" + (crafts == 1 ? "" : "s");
++        g.drawString(font, amount, dx + 18 + (34 - font.width(amount)) / 2, cy + 2, PanelText.TEXT, false);
++        button(g, dx + 54, cy, 12, 12, "+", false, crafts < info.maxCrafts(), mouseX, mouseY);
++        boolean canOrder = quote != null && quote.problem().isEmpty() && affordable && queued < info.maxQueue();
++        button(g, dx + dw - 4 - 62, cy, 62, 12, "Order", false, canOrder, mouseX, mouseY);
++        if (mouseX >= dx + dw - 66 && mouseX < dx + dw - 4 && mouseY >= cy && mouseY < cy + 12) {
++            hoverTip = orderTooltip(quote, affordable, queued, info, sel);
++        }
++    }
++
++    private void renderQueue(GuiGraphics g, int dx, int dw, int y, int h, RequestsPayload info, int mouseX, int mouseY) {
++        search.setFocused(false);
++        int top = y + QUEUE_Y;
++        int bottom = y + h - 1;
++        List<RequestInfo> orders = info.requests();
++        if (orders.isEmpty()) {
++            g.drawString(font, "No open orders in this village.", dx + 6, top + 4, PanelText.MUTED, false);
++            return;
++        }
++        queueScroll = Mth.clamp(queueScroll, 0.0, Math.max(0, orders.size() * QUEUE_H + 2 - (h - QUEUE_Y)));
++        g.enableScissor(dx + 1, top, dx + dw - 1, bottom);
++        int oy = top + 1 - (int) queueScroll;
++        for (RequestInfo r : orders) {
++            boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
++                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + QUEUE_H - 2, bottom);
++            g.fill(dx + 2, oy, dx + dw - 2, oy + QUEUE_H - 2,
++                    r.waiting() ? 0x33F59E0B : rowHover ? 0x553CCB7F : 0x333CCB7F);
++            ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(r.item()));
++            g.renderItem(stack, dx + 4, oy + 1);
++            if (mouseX >= dx + 4 && mouseX < dx + 20 && mouseY >= Math.max(oy + 1, top) && mouseY < Math.min(oy + 17, bottom)) {
++                hoverStack = stack;
++            }
++            String title = stack.getHoverName().getString() + "  " + r.done() + "/" + r.total();
++            g.drawString(font, PanelText.fit(font, title, dw - 54), dx + 24, oy + 2, PanelText.TEXT, false);
++            String line = (r.waiting() ? "Waiting: " : "") + r.villagerName() + " for " + r.owner();
++            g.drawString(font, PanelText.fit(font, line, dw - 54), dx + 24, oy + 10,
++                    r.waiting() ? PanelText.WARN : PanelText.MUTED, false);
++            button(g, dx + dw - 18, oy + 3, 12, 12, "x", false, r.canCancel(), mouseX, mouseY);
++            if (rowHover && hoverStack.isEmpty()) {
++                hoverTip = queueTooltip(r);
++            }
++            oy += QUEUE_H;
++        }
++        g.disableScissor();
++    }
++
++    private void button(GuiGraphics g, int x, int y, int w, int h, String text, boolean selectedStyle,
++                        boolean enabled, int mouseX, int mouseY) {
++        boolean hover = enabled && mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
++        int bg = selectedStyle ? 0xFF2E8B57 : hover ? 0xFF2E8B57 : enabled ? 0xFF24523A : 0xFF2A2F36;
++        g.fill(x, y, x + w, y + h, bg);
++        g.renderOutline(x, y, w, h, PanelText.BORDER);
++        g.drawString(font, text, x + (w - font.width(text)) / 2, y + (h - 8) / 2 + 1,
++                enabled || selectedStyle ? PanelText.TEXT : PanelText.MUTED, false);
++    }
++
++    private List<Component> tileTooltip(CraftingCatalog.Req req, long need, int have, int recipeCount) {
++        List<Component> tip = new ArrayList<>();
++        tip.add(Component.literal("Needs " + need + " from the village stock").withStyle(ChatFormatting.YELLOW));
++        tip.add(Component.literal("In stock: " + have).withStyle(have >= need ? ChatFormatting.GREEN : ChatFormatting.RED));
++        if (req.options().size() > 1) {
++            tip.add(Component.literal("Any of:").withStyle(ChatFormatting.GRAY));
++            for (int i = 0; i < req.options().size() && i < 8; i++) {
++                ResourceLocation option = req.options().get(i);
++                tip.add(Component.literal("  " + nameOf(option) + " (" + stock.getOrDefault(option, 0) + ")")
++                        .withStyle(ChatFormatting.GRAY));
++            }
++        }
++        if (recipeCount > 1) {
++            tip.add(Component.literal("Other recipes are used when this one can't be covered.").withStyle(ChatFormatting.DARK_GRAY));
++        }
++        return tip;
++    }
++
++    private List<Component> orderTooltip(@Nullable RequestQuotePayload quote, boolean affordable, int queued,
++                                         RequestsPayload info, VillagerInfo sel) {
++        List<Component> tip = new ArrayList<>();
++        if (quote == null) {
++            tip.add(Component.literal("Checking the price...").withStyle(ChatFormatting.GRAY));
++        } else if (!quote.problem().isEmpty()) {
++            tip.add(Component.literal(quote.problem()).withStyle(ChatFormatting.RED));
++        } else if (queued >= info.maxQueue()) {
++            tip.add(Component.literal(sel.name() + "'s queue is full.").withStyle(ChatFormatting.RED));
++        } else if (!affordable) {
++            tip.add(Component.literal("You can't afford the fee.").withStyle(ChatFormatting.RED));
++        } else {
++            tip.add(Component.literal("Pay the fee and place the order").withStyle(ChatFormatting.GREEN));
++            tip.add(Component.literal(sel.name() + " crafts up to " + info.craftsPerDay() + " a day,")
++                    .withStyle(ChatFormatting.GRAY));
++            tip.add(Component.literal("as long as the village stock has the ingredients.").withStyle(ChatFormatting.GRAY));
++        }
++        return tip;
++    }
++
++    private List<Component> queueTooltip(RequestInfo r) {
++        List<Component> tip = new ArrayList<>();
++        tip.add(Component.literal("Ordered by " + r.owner() + " from " + r.villagerName()).withStyle(ChatFormatting.YELLOW));
++        tip.add(Component.literal("Fee paid: " + GeneralMarketMenu.formatFragments(r.feePaid())).withStyle(ChatFormatting.GRAY));
++        if (r.waiting()) {
++            tip.add(Component.literal("The village stock is missing ingredients.").withStyle(ChatFormatting.GOLD));
++        }
++        tip.add(Component.literal(r.canCancel() ? "Click x to cancel (unfinished crafts are refunded)"
++                : "Only the owner can cancel this").withStyle(ChatFormatting.GRAY));
++        return tip;
++    }
++
++    void renderTooltip(GuiGraphics g, int mouseX, int mouseY) {
++        if (!hoverStack.isEmpty()) {
++            g.renderTooltip(font, hoverStack, mouseX, mouseY);
++        } else if (hoverTip != null) {
++            g.renderComponentTooltip(font, hoverTip, mouseX, mouseY);
++        }
++    }
++
++    // ------------------------------------------------------------------ input
++
++    boolean mouseClicked(double mouseX, double mouseY, int button) {
++        if (mode == Mode.NEW && search.mouseClicked(mouseX, mouseY, button)) {
++            return true;
++        }
++        if (button != 0) {
++            return false;
++        }
++        if (list.mouseClicked(mouseX, mouseY)) {
++            return true;
++        }
++        VillagerInfo sel = list.selectedInfo();
++        RequestsPayload info = menu.getRequests();
++        int dx = px + RosterList.WIDTH + 4;
++        int dw = pw - RosterList.WIDTH - 4;
++        if (sel == null || info == null || !info.enabled()
++                || mouseX < dx || mouseX >= dx + dw || mouseY < py || mouseY >= py + ph) {
++            return false;
++        }
++
++        if (inside(mouseX, mouseY, dx + 4, py + MODE_Y, 56, 11)) {
++            mode = Mode.NEW;
++            return true;
++        }
++        if (inside(mouseX, mouseY, dx + 64, py + MODE_Y, 76, 11)) {
++            mode = Mode.QUEUE;
++            search.setFocused(false);
++            return true;
++        }
++
++        if (mode == Mode.QUEUE) {
++            List<RequestInfo> orders = info.requests();
++            int top = py + QUEUE_Y;
++            if (mouseY >= top) {
++                int idx = (int) ((mouseY - top - 1 + queueScroll) / QUEUE_H);
++                if (idx >= 0 && idx < orders.size() && mouseX >= dx + dw - 18 && mouseX < dx + dw - 6) {
++                    RequestInfo r = orders.get(idx);
++                    if (r.canCancel()) {
++                        PacketDistributor.sendToServer(RequestActionPayload.cancel(r.id()));
++                    }
++                }
++            }
++            return true;
++        }
++
++        // New order: item grid
++        int gx = dx + 4;
++        int gy = py + GRID_Y;
++        if (mouseX >= gx && mouseX < gx + COLS * SLOT && mouseY >= gy && mouseY < gy + ROWS * SLOT) {
++            int idx = ((int) Math.round(gridScroll) + (int) ((mouseY - gy) / SLOT)) * COLS + (int) ((mouseX - gx) / SLOT);
++            if (idx >= 0 && idx < filtered.size()) {
++                selected = filtered.get(idx).id();
++                crafts = 1;
++                quoteKey = null;
++                menu.setQuote(null);
++            }
++            return true;
++        }
++
++        int cy = py + CTRL_Y;
++        int step = Screen.hasShiftDown() ? 8 : 1;
++        if (inside(mouseX, mouseY, dx + 4, cy, 12, 12)) {
++            crafts = Math.max(1, crafts - step);
++            return true;
++        }
++        if (inside(mouseX, mouseY, dx + 54, cy, 12, 12)) {
++            crafts = Math.min(info.maxCrafts(), crafts + step);
++            return true;
++        }
++        if (inside(mouseX, mouseY, dx + dw - 66, cy, 62, 12) && selected != null) {
++            RequestQuotePayload quote = currentQuote();
++            long balance = GeneralMarketMenu.countPlayerEmeraldFragments(inventory.player);
++            if (quote != null && quote.problem().isEmpty() && balance >= quote.fee()
++                    && openFor(info, sel.id()) < info.maxQueue()) {
++                PacketDistributor.sendToServer(RequestActionPayload.submit(sel.id(), selected, crafts));
++            }
++            return true;
++        }
++        return true;
++    }
++
++    private static boolean inside(double mx, double my, int x, int y, int w, int h) {
++        return mx >= x && mx < x + w && my >= y && my < y + h;
++    }
++
++    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
++        if (list.mouseScrolled(mouseX, mouseY, scrollY)) {
++            return true;
++        }
++        int dx = px + RosterList.WIDTH + 4;
++        if (mode == Mode.NEW && mouseX >= dx && mouseX < px + pw && mouseY >= py + GRID_Y && mouseY < py + PREVIEW_Y) {
++            int totalRows = (filtered.size() + COLS - 1) / COLS;
++            gridScroll = Mth.clamp(gridScroll - scrollY, 0.0, Math.max(0, totalRows - ROWS));
++            return true;
++        }
++        if (mode == Mode.QUEUE && mouseX >= dx && mouseX < px + pw && mouseY >= py + QUEUE_Y && mouseY < py + ph) {
++            RequestsPayload info = menu.getRequests();
++            int rows = info != null ? info.requests().size() : 0;
++            queueScroll = Mth.clamp(queueScroll - scrollY * QUEUE_H, 0.0, Math.max(0, rows * QUEUE_H + 2 - (ph - QUEUE_Y)));
++            return true;
++        }
++        return false;
++    }
++
++    /** While the search box has focus it gets the keys, so typing "e" doesn't close the screen. */
++    boolean keyPressed(int keyCode, int scanCode, int modifiers) {
++        if (mode == Mode.NEW && search.isFocused() && keyCode != 256) {
++            search.keyPressed(keyCode, scanCode, modifiers);
++            return true;
++        }
++        return false;
++    }
++
++    boolean charTyped(char codePoint, int modifiers) {
++        return mode == Mode.NEW && search.isFocused() && search.charTyped(codePoint, modifiers);
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java b/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
+index 6556a2e..88b530a 100644
+--- a/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
++++ b/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
+@@ -2,6 +2,8 @@ package com.create.EmeraldTycoon.config;
+ 
+ import net.neoforged.neoforge.common.ModConfigSpec;
+ 
++import java.util.List;
++
+ public final class EmeraldTycoonConfig 
+ {
+     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+@@ -76,6 +78,31 @@ public final class EmeraldTycoonConfig
+             .comment("Profession XP a fully supplied villager gains per day. 0 disables.")
+             .defineInRange("dailyVillagerXp", 2, 0, 100);
+ 
++    public static final ModConfigSpec.BooleanValue REQUESTS_ENABLED = BUILDER
++            .comment("Crafting requests: players pay a fee and a villager crafts an item from the village stock. False turns the feature off.")
++            .define("requestsEnabled", true);
++
++    public static final ModConfigSpec.ConfigValue<List<? extends String>> REQUEST_BLACKLIST = BUILDER
++            .comment("Items players may NOT request. Each entry is an item id (\"minecraft:tnt\"), an item tag (\"#c:ores\")",
++                    "or a whole mod (\"modid:*\"). Emerald currency items can never be requested, whatever this says.")
++            .defineListAllowEmpty("requestBlacklist", List.of(), () -> "", entry -> entry instanceof String);
++
++    public static final ModConfigSpec.DoubleValue REQUEST_FEE_MULTIPLIER = BUILDER
++            .comment("Fee for a request = the item's base value x items made x this. 0 makes requests free (minimum 1 fragment per craft otherwise).")
++            .defineInRange("requestFeeMultiplier", 0.25, 0.0, 100.0);
++
++    public static final ModConfigSpec.IntValue REQUEST_MAX_CRAFTS = BUILDER
++            .comment("Most crafts a player can put in one request.")
++            .defineInRange("requestMaxCrafts", 64, 1, 1024);
++
++    public static final ModConfigSpec.IntValue REQUEST_CRAFTS_PER_DAY = BUILDER
++            .comment("Crafts one villager completes per in-game day, on top of their normal job.")
++            .defineInRange("requestCraftsPerDay", 8, 1, 256);
++
++    public static final ModConfigSpec.IntValue REQUEST_MAX_QUEUE = BUILDER
++            .comment("Most open requests a single villager can have at once.")
++            .defineInRange("requestMaxQueue", 5, 1, 64);
++
+     //must be last
+     public static final ModConfigSpec SPEC = BUILDER.build();
+ 
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/CraftingCatalog.java b/src/main/java/com/create/EmeraldTycoon/economy/CraftingCatalog.java
+new file mode 100644
+index 0000000..294e10d
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/CraftingCatalog.java
+@@ -0,0 +1,126 @@
++package com.create.EmeraldTycoon.economy;
++
++import net.minecraft.core.HolderLookup;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.crafting.CraftingRecipe;
++import net.minecraft.world.item.crafting.Ingredient;
++import net.minecraft.world.item.crafting.RecipeHolder;
++import net.minecraft.world.item.crafting.RecipeManager;
++import net.minecraft.world.item.crafting.RecipeType;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++ * The crafting-grid recipes villagers can be asked to make. It runs on the server and on the client (which has
++ * the same recipes), so the Requests tab can browse items and the server can price and carry out an order.
++ *
++ * Only plain shaped and shapeless recipes count. Special recipes (dyeing, fireworks, banners, ...), recipes whose
++ * result or ingredients carry item data (potions, enchantments, names) and recipes that need their own result
++ * are left out, because the village stock only holds plain items.
++ *
++ * When several recipes make the same item, only those that yield the same number per craft as the first one are
++ * kept, so the fee (priced from that number) and the output always agree.
++ */
++public final class CraftingCatalog {
++    private CraftingCatalog() {}
++
++    /** One kind of ingredient: any of these items will do, and this many are needed per craft. */
++    public record Req(List<ResourceLocation> options, int count) {}
++
++    /** One way to make an item: resultCount of it per craft. */
++    public record Recipe(int resultCount, List<Req> reqs) {}
++
++    /** Every craftable item with its usable recipes, in recipe order. */
++    public static Map<ResourceLocation, List<Recipe>> index(RecipeManager manager, HolderLookup.Provider access) {
++        Map<ResourceLocation, List<Recipe>> out = new LinkedHashMap<>();
++        for (RecipeHolder<CraftingRecipe> holder : manager.getAllRecipesFor(RecipeType.CRAFTING)) {
++            ResourceLocation[] result = new ResourceLocation[1];
++            Recipe recipe = convert(holder.value(), access, result);
++            if (recipe != null) {
++                out.computeIfAbsent(result[0], k -> new ArrayList<>()).add(recipe);
++            }
++        }
++        out.replaceAll((id, recipes) -> sameCountAsFirst(recipes));
++        return out;
++    }
++
++    /** Usable recipes for one item (see the class comment). */
++    public static List<Recipe> recipesFor(RecipeManager manager, HolderLookup.Provider access, ResourceLocation item) {
++        List<Recipe> out = new ArrayList<>();
++        for (RecipeHolder<CraftingRecipe> holder : manager.getAllRecipesFor(RecipeType.CRAFTING)) {
++            // Cheap check first: only convert recipes that make this item
++            ItemStack result = holder.value().getResultItem(access);
++            if (result.isEmpty() || !BuiltInRegistries.ITEM.getKey(result.getItem()).equals(item)) {
++                continue;
++            }
++            ResourceLocation[] resultId = new ResourceLocation[1];
++            Recipe recipe = convert(holder.value(), access, resultId);
++            if (recipe != null) {
++                out.add(recipe);
++            }
++        }
++        return sameCountAsFirst(out);
++    }
++
++    private static List<Recipe> sameCountAsFirst(List<Recipe> recipes) {
++        if (recipes.size() < 2) {
++            return recipes;
++        }
++        int count = recipes.get(0).resultCount();
++        List<Recipe> out = new ArrayList<>();
++        for (Recipe recipe : recipes) {
++            if (recipe.resultCount() == count) {
++                out.add(recipe);
++            }
++        }
++        return out;
++    }
++
++    @Nullable
++    private static Recipe convert(CraftingRecipe recipe, HolderLookup.Provider access, ResourceLocation[] resultOut) {
++        if (recipe.isSpecial()) {
++            return null;
++        }
++        ItemStack out = recipe.getResultItem(access);
++        if (out.isEmpty() || !out.getComponentsPatch().isEmpty()) {
++            return null;
++        }
++        ResourceLocation resultId = BuiltInRegistries.ITEM.getKey(out.getItem());
++
++        Map<String, Req> merged = new LinkedHashMap<>();
++        for (Ingredient ingredient : recipe.getIngredients()) {
++            ItemStack[] options = ingredient.getItems();
++            if (options.length == 0) {
++                continue;   // an empty slot in a shaped recipe
++            }
++            List<ResourceLocation> ids = new ArrayList<>();
++            for (ItemStack option : options) {
++                if (!option.getComponentsPatch().isEmpty()) {
++                    return null;   // needs a specific potion, enchantment, ...
++                }
++                ResourceLocation id = BuiltInRegistries.ITEM.getKey(option.getItem());
++                if (!ids.contains(id)) {
++                    ids.add(id);
++                }
++            }
++            if (ids.contains(resultId)) {
++                return null;
++            }
++            List<String> sorted = new ArrayList<>();
++            ids.forEach(id -> sorted.add(id.toString()));
++            sorted.sort(null);
++            merged.merge(String.join(",", sorted), new Req(ids, 1), (a, b) -> new Req(a.options(), a.count() + 1));
++        }
++        if (merged.isEmpty()) {
++            return null;
++        }
++        resultOut[0] = resultId;
++        return new Recipe(out.getCount(), List.copyOf(merged.values()));
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequest.java b/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequest.java
+new file mode 100644
+index 0000000..0ff1871
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequest.java
+@@ -0,0 +1,24 @@
++package com.create.EmeraldTycoon.economy;
++
++import net.minecraft.resources.ResourceLocation;
++
++import java.util.UUID;
++
++/**
++ * An open crafting order: a villager makes {@code total} crafts of {@code item}, {@code resultCount} items each,
++ * from the village stock. {@code feePaid} (emerald fragments) was charged up front and is what a cancel
++ * refunds from, pro rata for the crafts that never happened.
++ */
++public record CraftingRequest(
++        UUID id,
++        UUID villageId,
++        UUID villagerId,
++        UUID ownerId,
++        String ownerName,
++        ResourceLocation item,
++        int resultCount,
++        int total,
++        int done,
++        long feePaid,
++        int createdDay
++) {}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequests.java b/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequests.java
+new file mode 100644
+index 0000000..461e257
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/CraftingRequests.java
+@@ -0,0 +1,281 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
++import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.npc.Villager;
++import net.minecraft.world.entity.npc.VillagerProfession;
++import net.minecraft.world.item.Item;
++import net.minecraft.world.item.ItemStack;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.Comparator;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.UUID;
++
++/**
++ * Crafting requests: a player pays an emerald fee and a villager crafts the item over the following days,
++ * taking the ingredients from the VILLAGE STOCK and putting the result back into it. That is how items that no
++ * profession makes can enter a village's economy.
++ *
++ * The fee is the item's catalog base value x items made x requestFeeMultiplier, charged up front and paid into
++ * the village bank. Each villager completes up to requestCraftsPerDay crafts a day, oldest request first, on top
++ * of their normal job. A craft only happens when the stock covers its ingredients; otherwise the request waits.
++ * Only crafting-grid recipes are allowed (see CraftingCatalog), minus the server's blacklist.
++ */
++public final class CraftingRequests {
++    private CraftingRequests() {}
++
++    /** problem is empty when the item can be requested. fee is in emerald fragments. */
++    public record Quote(long fee, int resultCount, String problem) {}
++
++    /** Everything about an order that does not depend on the village's stock: whether it is allowed, and its price. */
++    public static Quote quote(ServerLevel level, ResourceLocation resultId, int crafts) {
++        if (!EmeraldTycoonConfig.REQUESTS_ENABLED.get()) {
++            return new Quote(0L, 0, "Crafting requests are turned off on this server.");
++        }
++        if (!BuiltInRegistries.ITEM.containsKey(resultId)) {
++            return new Quote(0L, 0, "Unknown item.");
++        }
++        Item result = BuiltInRegistries.ITEM.get(resultId);
++        if (RequestBlacklist.matches(RequestBlacklist.configured(), result)) {
++            return new Quote(0L, 0, "That item can't be requested on this server.");
++        }
++        List<CraftingCatalog.Recipe> recipes =
++                CraftingCatalog.recipesFor(level.getRecipeManager(), level.registryAccess(), resultId);
++        if (recipes.isEmpty()) {
++            return new Quote(0L, 0, "That can't be made on a crafting grid.");
++        }
++        int count = Mth.clamp(crafts, 1, EmeraldTycoonConfig.REQUEST_MAX_CRAFTS.get());
++        int perCraft = recipes.get(0).resultCount();
++        double multiplier = EmeraldTycoonConfig.REQUEST_FEE_MULTIPLIER.get();
++        long fee = 0L;
++        if (multiplier > 0.0) {
++            long value = PriceCatalog.resolve(result).base();
++            fee = Math.max(count, Math.round(value * (double) perCraft * count * multiplier));
++        }
++        return new Quote(fee, perCraft, "");
++    }
++
++    /** Places an order. Returns a one-line status message for the player. */
++    public static String place(
++            ServerLevel level,
++            ServerPlayer player,
++            VillageEconomy economy,
++            Villager villager,
++            ResourceLocation resultId,
++            int crafts
++    ) {
++        String name = VillagerNames.nameFor(villager.getUUID());
++        VillagerProfession profession = villager.getVillagerData().getProfession();
++        if (profession == VillagerProfession.NONE || profession == VillagerProfession.NITWIT) {
++            return name + " has no profession and can't craft.";
++        }
++        int count = Mth.clamp(crafts, 1, EmeraldTycoonConfig.REQUEST_MAX_CRAFTS.get());
++        Quote quote = quote(level, resultId, count);
++        if (!quote.problem().isEmpty()) {
++            return quote.problem();
++        }
++        if (EconomyDatabaseManager.countRequestsForVillager(villager.getUUID()) >= EmeraldTycoonConfig.REQUEST_MAX_QUEUE.get()) {
++            return name + " already has a full queue of requests.";
++        }
++        if (CurrencyMath.countInventoryFragments(player) < quote.fee()) {
++            return "You need " + GeneralMarketMenu.formatFragments(quote.fee()) + " to place that order.";
++        }
++
++        // Save the order first, so a database problem never costs the player anything
++        int day = (int) (level.getDayTime() / 24000L);
++        String owner = player.getGameProfile().getName();
++        CraftingRequest request = new CraftingRequest(UUID.randomUUID(), economy.getVillageId(), villager.getUUID(),
++                player.getUUID(), owner, resultId, quote.resultCount(), count, 0, quote.fee(), day);
++        if (!EconomyDatabaseManager.insertRequest(request)) {
++            return "The order couldn't be saved. Nothing was charged.";
++        }
++        if (!CurrencyMath.payFromInventory(player, quote.fee())) {
++            EconomyDatabaseManager.deleteRequest(request.id());
++            return "You need " + GeneralMarketMenu.formatFragments(quote.fee()) + " to place that order.";
++        }
++        if (quote.fee() > 0L) {
++            economy.addEmeraldFragments(quote.fee());
++            VillageEconomySaveData.get(level).markEconomyDirty();
++            player.getInventory().setChanged();
++            player.inventoryMenu.broadcastChanges();
++        }
++
++        Item result = BuiltInRegistries.ITEM.get(resultId);
++        int units = quote.resultCount() * count;
++        VillagerLog.add(economy.getVillageId(), villager.getUUID(), day,
++                owner + " asked for " + units + "x " + itemName(result) + ".");
++
++        int perDay = EmeraldTycoonConfig.REQUEST_CRAFTS_PER_DAY.get();
++        int days = (count + perDay - 1) / perDay;
++        String message = name + " will craft " + units + "x " + itemName(result)
++                + " for " + GeneralMarketMenu.formatFragments(quote.fee())
++                + " (about " + days + (days == 1 ? " day)." : " days).");
++        if (isWaiting(level, economy, request)) {
++            message += " Waiting on ingredients in the village stock.";
++        }
++        return message;
++    }
++
++    /** Cancels an order and refunds the fee for unfinished crafts. Returns a one-line status message. */
++    public static String cancel(ServerLevel level, ServerPlayer player, VillageEconomy economy, UUID requestId) {
++        CraftingRequest request = EconomyDatabaseManager.findRequest(requestId);
++        if (request == null || !request.villageId().equals(economy.getVillageId())) {
++            return "That request is already finished.";
++        }
++        if (!request.ownerId().equals(player.getUUID()) && !player.hasPermissions(2)) {
++            return "Only " + request.ownerName() + " can cancel that request.";
++        }
++        int remaining = request.total() - request.done();
++        EconomyDatabaseManager.deleteRequest(request.id());
++
++        // The refund comes out of the village bank, so it is capped at what the bank still holds
++        long refund = request.total() > 0 ? request.feePaid() * remaining / request.total() : 0L;
++        refund = Math.min(refund, economy.getEmeraldFragments());
++        if (refund > 0L && economy.removeEmeraldFragments(refund)) {
++            CurrencyMath.giveFragmentsToPlayer(player, refund);
++            VillageEconomySaveData.get(level).markEconomyDirty();
++            player.getInventory().setChanged();
++            player.inventoryMenu.broadcastChanges();
++            return "Request cancelled. " + GeneralMarketMenu.formatFragments(refund) + " refunded.";
++        }
++        return "Request cancelled.";
++    }
++
++    /** One in-game day of crafting for the village. Called from DailyVillageEconomy at the end of each day. */
++    public static void processDay(ServerLevel level, VillageEconomy economy, List<Villager> villagers, int day) {
++        List<CraftingRequest> requests = EconomyDatabaseManager.getRequests(economy.getVillageId());
++        if (requests.isEmpty()) {
++            return;
++        }
++        int perDay = EmeraldTycoonConfig.REQUEST_CRAFTS_PER_DAY.get();
++        Set<UUID> present = new HashSet<>();
++        for (Villager villager : villagers) {
++            present.add(villager.getUUID());
++        }
++        Map<UUID, Integer> budget = new HashMap<>();
++
++        for (CraftingRequest request : requests) {
++            if (!present.contains(request.villagerId())) {
++                continue;   // not around today; the order waits (the owner can cancel it for a refund)
++            }
++            int left = budget.getOrDefault(request.villagerId(), perDay);
++            int want = Math.min(left, request.total() - request.done());
++            if (want <= 0) {
++                continue;
++            }
++            List<CraftingCatalog.Recipe> recipes = CraftingCatalog.recipesFor(
++                    level.getRecipeManager(), level.registryAccess(), request.item());
++            int crafted = 0;
++            while (crafted < want && craftOne(economy, recipes)) {
++                crafted++;
++            }
++            if (crafted == 0) {
++                continue;   // the stock does not cover the ingredients; wait for it
++            }
++            budget.put(request.villagerId(), left - crafted);
++            economy.addItemStock(request.item(), request.resultCount() * crafted);
++
++            int done = request.done() + crafted;
++            String what = request.resultCount() * crafted + "x " + itemName(BuiltInRegistries.ITEM.get(request.item()));
++            if (done >= request.total()) {
++                EconomyDatabaseManager.deleteRequest(request.id());
++                VillagerLog.add(economy.getVillageId(), request.villagerId(), day,
++                        "Finished the order for " + request.ownerName() + " (" + what + " today).");
++            } else {
++                EconomyDatabaseManager.setRequestDone(request.id(), done);
++                VillagerLog.add(economy.getVillageId(), request.villagerId(), day,
++                        "Crafted " + what + " for " + request.ownerName() + " (" + done + "/" + request.total() + ").");
++            }
++        }
++    }
++
++    /** True when the village stock cannot cover a single craft of this request right now. */
++    public static boolean isWaiting(ServerLevel level, VillageEconomy economy, CraftingRequest request) {
++        return isWaiting(level, economy, request.item());
++    }
++
++    /** True when the village stock cannot cover a single craft of this item right now. */
++    public static boolean isWaiting(ServerLevel level, VillageEconomy economy, ResourceLocation item) {
++        List<CraftingCatalog.Recipe> recipes = CraftingCatalog.recipesFor(
++                level.getRecipeManager(), level.registryAccess(), item);
++        for (CraftingCatalog.Recipe recipe : recipes) {
++            if (plan(economy, recipe) != null) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    // ------------------------------------------------------------------ helpers
++
++    /** Takes one craft's ingredients from the stock using the first recipe the stock can cover. */
++    private static boolean craftOne(VillageEconomy economy, List<CraftingCatalog.Recipe> recipes) {
++        for (CraftingCatalog.Recipe recipe : recipes) {
++            Map<ResourceLocation, Integer> take = plan(economy, recipe);
++            if (take == null) {
++                continue;
++            }
++            take.forEach((id, count) -> {
++                economy.removeItemStock(id, count);
++                // Buckets, bottles and the like go back into the village stock
++                ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(id));
++                if (stack.hasCraftingRemainingItem()) {
++                    ItemStack remainder = stack.getCraftingRemainingItem();
++                    economy.addItemStock(BuiltInRegistries.ITEM.getKey(remainder.getItem()),
++                            count * Math.max(1, remainder.getCount()));
++                }
++            });
++            return true;
++        }
++        return false;
++    }
++
++    /**
++     * Which stock items one craft of the recipe would use, or null if the stock cannot cover it. An ingredient
++     * that accepts several items (any planks, any wool) is covered by the ones the village holds the most of,
++     * mixing types when needed, like a real crafting grid.
++     */
++    @Nullable
++    private static Map<ResourceLocation, Integer> plan(VillageEconomy economy, CraftingCatalog.Recipe recipe) {
++        Map<ResourceLocation, Integer> take = new LinkedHashMap<>();
++        for (CraftingCatalog.Req req : recipe.reqs()) {
++            List<ResourceLocation> options = new ArrayList<>(req.options());
++            options.sort(Comparator.comparingInt(
++                    (ResourceLocation option) -> economy.getItemStock(option) - take.getOrDefault(option, 0)).reversed());
++            int need = req.count();
++            for (ResourceLocation option : options) {
++                if (need <= 0) {
++                    break;
++                }
++                int left = economy.getItemStock(option) - take.getOrDefault(option, 0);
++                if (left <= 0) {
++                    continue;
++                }
++                int use = Math.min(left, need);
++                take.merge(option, use, Integer::sum);
++                need -= use;
++            }
++            if (need > 0) {
++                return null;
++            }
++        }
++        return take;
++    }
++
++    private static String itemName(Item item) {
++        return item.getDescription().getString();
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+index de9ea21..bff86f3 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+@@ -110,6 +110,9 @@ public final class DailyVillageEconomy {
+ 
+             writeDiary(economy, villager, day, plan, made, wage, needs, filled, levelBefore);
+         }
++
++        // 3. Crafting requests from players: villagers work on them on top of their normal job
++        CraftingRequests.processDay(level, economy, villagers, day);
+     }
+ 
+     /** Up to three diary lines per working villager per day. {@code made} is null when nothing was produced. */
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/RequestBlacklist.java b/src/main/java/com/create/EmeraldTycoon/economy/RequestBlacklist.java
+new file mode 100644
+index 0000000..e1ea73f
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/RequestBlacklist.java
+@@ -0,0 +1,55 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.core.registries.Registries;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.tags.TagKey;
++import net.minecraft.world.item.Item;
++import net.minecraft.world.item.ItemStack;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Items players may not commission. The server config's requestBlacklist holds item ids ("minecraft:tnt"),
++ * item tags ("#c:ores") and whole mods ("modid:*"). Emerald currency can never be requested.
++ * The list is sent to clients so the Requests tab hides blocked items; the server always checks again.
++ */
++public final class RequestBlacklist {
++    private RequestBlacklist() {}
++
++    public static List<String> configured() {
++        return new ArrayList<>(EmeraldTycoonConfig.REQUEST_BLACKLIST.get());
++    }
++
++    public static boolean matches(List<String> entries, Item item) {
++        // Villagers must not be able to mint money out of the village stock
++        if (EmeraldDenomination.isDenomination(item)) {
++            return true;
++        }
++        ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
++        for (String raw : entries) {
++            String entry = raw == null ? "" : raw.trim();
++            if (entry.isEmpty()) {
++                continue;
++            }
++            if (entry.startsWith("#")) {
++                ResourceLocation tag = ResourceLocation.tryParse(entry.substring(1));
++                if (tag != null && new ItemStack(item).is(TagKey.create(Registries.ITEM, tag))) {
++                    return true;
++                }
++            } else if (entry.endsWith(":*")) {
++                if (id.getNamespace().equals(entry.substring(0, entry.length() - 2))) {
++                    return true;
++                }
++            } else {
++                ResourceLocation exact = ResourceLocation.tryParse(entry);
++                if (exact != null && exact.equals(id)) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
+index f37b467..29462dd 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabase.java
+@@ -249,6 +249,25 @@ public final class EconomyDatabase implements AutoCloseable {
+                 );
+             """);
+             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_jobs_village ON villager_jobs(village_id);");
++
++            // Player crafting requests. Oldest first is rowid order.
++            st.execute("""
++                CREATE TABLE IF NOT EXISTS villager_requests (
++                    id             TEXT PRIMARY KEY,
++                    village_id     TEXT NOT NULL,
++                    villager_uuid  TEXT NOT NULL,
++                    owner_uuid     TEXT NOT NULL,
++                    owner_name     TEXT NOT NULL,
++                    result_item    TEXT NOT NULL,
++                    result_count   INTEGER NOT NULL,
++                    crafts_total   INTEGER NOT NULL,
++                    crafts_done    INTEGER NOT NULL DEFAULT 0,
++                    fee_paid       INTEGER NOT NULL DEFAULT 0,
++                    created_day    INTEGER NOT NULL DEFAULT 0
++                );
++            """);
++            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_village ON villager_requests(village_id);");
++            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_villager ON villager_requests(villager_uuid);");
+         }
+ 
+         migrateVillageStateColumnsIfNeeded();
+@@ -333,6 +352,10 @@ public final class EconomyDatabase implements AutoCloseable {
+                 psJobs.setString(1, villageId.toString());
+                 psJobs.executeUpdate();
+             }
++            try (PreparedStatement psRequests = conn.prepareStatement("DELETE FROM villager_requests WHERE village_id = ?;")) {
++                psRequests.setString(1, villageId.toString());
++                psRequests.executeUpdate();
++            }
+             int removed;
+             try (PreparedStatement psState = conn.prepareStatement(deleteStateSql)) {
+                 psState.setString(1, villageId.toString());
+@@ -670,6 +693,105 @@ public final class EconomyDatabase implements AutoCloseable {
+         }
+     }
+ 
++    // ------------------------------------------------------------------ crafting requests
++
++    public synchronized void insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest r) throws SQLException {
++        String sql = """
++                INSERT INTO villager_requests
++                    (id, village_id, villager_uuid, owner_uuid, owner_name, result_item, result_count,
++                     crafts_total, crafts_done, fee_paid, created_day)
++                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
++                """;
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, r.id().toString());
++            ps.setString(2, r.villageId().toString());
++            ps.setString(3, r.villagerId().toString());
++            ps.setString(4, r.ownerId().toString());
++            ps.setString(5, r.ownerName());
++            ps.setString(6, r.item().toString());
++            ps.setInt(7, r.resultCount());
++            ps.setInt(8, r.total());
++            ps.setInt(9, r.done());
++            ps.setLong(10, r.feePaid());
++            ps.setInt(11, r.createdDay());
++            ps.executeUpdate();
++        }
++    }
++
++    /** Oldest first. */
++    public synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> loadRequests(UUID villageId) throws SQLException {
++        List<com.create.EmeraldTycoon.economy.CraftingRequest> out = new ArrayList<>();
++        String sql = "SELECT * FROM villager_requests WHERE village_id = ? ORDER BY rowid ASC;";
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, villageId.toString());
++            try (ResultSet rs = ps.executeQuery()) {
++                while (rs.next()) {
++                    com.create.EmeraldTycoon.economy.CraftingRequest request = readRequest(rs);
++                    if (request != null) {
++                        out.add(request);
++                    }
++                }
++            }
++        }
++        return out;
++    }
++
++    @Nullable
++    public synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) throws SQLException {
++        String sql = "SELECT * FROM villager_requests WHERE id = ?;";
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, requestId.toString());
++            try (ResultSet rs = ps.executeQuery()) {
++                return rs.next() ? readRequest(rs) : null;
++            }
++        }
++    }
++
++    public synchronized int countRequestsForVillager(UUID villagerId) throws SQLException {
++        String sql = "SELECT COUNT(*) FROM villager_requests WHERE villager_uuid = ?;";
++        try (PreparedStatement ps = conn.prepareStatement(sql)) {
++            ps.setString(1, villagerId.toString());
++            try (ResultSet rs = ps.executeQuery()) {
++                return rs.next() ? rs.getInt(1) : 0;
++            }
++        }
++    }
++
++    public synchronized void setRequestDone(UUID requestId, int done) throws SQLException {
++        try (PreparedStatement ps = conn.prepareStatement("UPDATE villager_requests SET crafts_done = ? WHERE id = ?;")) {
++            ps.setInt(1, done);
++            ps.setString(2, requestId.toString());
++            ps.executeUpdate();
++        }
++    }
++
++    public synchronized void deleteRequest(UUID requestId) throws SQLException {
++        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_requests WHERE id = ?;")) {
++            ps.setString(1, requestId.toString());
++            ps.executeUpdate();
++        }
++    }
++
++    @Nullable
++    private static com.create.EmeraldTycoon.economy.CraftingRequest readRequest(ResultSet rs) throws SQLException {
++        ResourceLocation item = ResourceLocation.tryParse(rs.getString("result_item"));
++        if (item == null) {
++            return null;
++        }
++        return new com.create.EmeraldTycoon.economy.CraftingRequest(
++                UUID.fromString(rs.getString("id")),
++                UUID.fromString(rs.getString("village_id")),
++                UUID.fromString(rs.getString("villager_uuid")),
++                UUID.fromString(rs.getString("owner_uuid")),
++                rs.getString("owner_name"),
++                item,
++                rs.getInt("result_count"),
++                rs.getInt("crafts_total"),
++                rs.getInt("crafts_done"),
++                rs.getLong("fee_paid"),
++                rs.getInt("created_day"));
++    }
++
+     public synchronized Map<ResourceLocation, Integer> loadItems(UUID villageId) throws SQLException {
+         Map<ResourceLocation, Integer> out = new HashMap<>();
+         String sql = "SELECT item_id, stock FROM village_market_items WHERE village_id = ?;";
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
+index b8f8d73..8d0cd5b 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/db/EconomyDatabaseManager.java
+@@ -179,6 +179,88 @@ public final class EconomyDatabaseManager {
+         }
+     }
+     
++    // ------------------------------------------------------------------ crafting requests
++
++    /** Returns false when the request could not be stored (nothing should be charged then). */
++    public static synchronized boolean insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest request) {
++        EconomyDatabase db = instance;
++        if (db == null) {
++            return false;
++        }
++        try {
++            db.insertRequest(request);
++            return true;
++        } catch (SQLException e) {
++            LOGGER.error("Failed saving crafting request {}", request.id(), e);
++            return false;
++        }
++    }
++
++    /** Oldest first. */
++    public static synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> getRequests(UUID villageId) {
++        EconomyDatabase db = instance;
++        if (db == null || villageId == null) {
++            return List.of();
++        }
++        try {
++            return db.loadRequests(villageId);
++        } catch (SQLException e) {
++            LOGGER.error("Failed reading crafting requests for village {}", villageId, e);
++            return List.of();
++        }
++    }
++
++    @Nullable
++    public static synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) {
++        EconomyDatabase db = instance;
++        if (db == null || requestId == null) {
++            return null;
++        }
++        try {
++            return db.findRequest(requestId);
++        } catch (SQLException e) {
++            LOGGER.error("Failed reading crafting request {}", requestId, e);
++            return null;
++        }
++    }
++
++    public static synchronized int countRequestsForVillager(UUID villagerId) {
++        EconomyDatabase db = instance;
++        if (db == null || villagerId == null) {
++            return 0;
++        }
++        try {
++            return db.countRequestsForVillager(villagerId);
++        } catch (SQLException e) {
++            LOGGER.error("Failed counting crafting requests for villager {}", villagerId, e);
++            return 0;
++        }
++    }
++
++    public static synchronized void setRequestDone(UUID requestId, int done) {
++        EconomyDatabase db = instance;
++        if (db == null) {
++            return;
++        }
++        try {
++            db.setRequestDone(requestId, done);
++        } catch (SQLException e) {
++            LOGGER.error("Failed updating crafting request {}", requestId, e);
++        }
++    }
++
++    public static synchronized void deleteRequest(UUID requestId) {
++        EconomyDatabase db = instance;
++        if (db == null) {
++            return;
++        }
++        try {
++            db.deleteRequest(requestId);
++        } catch (SQLException e) {
++            LOGGER.error("Failed deleting crafting request {}", requestId, e);
++        }
++    }
++
+     public static EconomyDatabase get() {
+ 		return instance;
+ 	}
+diff --git a/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java b/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java
+index 943933d..8162177 100644
+--- a/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java
++++ b/src/main/java/com/create/EmeraldTycoon/menu/ManagementMenu.java
+@@ -5,6 +5,8 @@ import com.create.EmeraldTycoon.economy.VillagerProfiler;
+ import com.create.EmeraldTycoon.economy.VillagerRoster;
+ import com.create.EmeraldTycoon.network.JobsPayload;
+ import com.create.EmeraldTycoon.network.ManagementSyncPayload;
++import com.create.EmeraldTycoon.network.RequestQuotePayload;
++import com.create.EmeraldTycoon.network.RequestsPayload;
+ import com.create.EmeraldTycoon.network.VillagerListPayload;
+ import com.create.EmeraldTycoon.network.VillagerProfilePayload;
+ import com.create.EmeraldTycoon.registry.ModBlocks;
+@@ -29,12 +31,13 @@ import java.util.UUID;
+ 
+ /**
+  * Menu of the Village Management Block. It has no item slots; everything is data pushed by the server.
+- * Tabs: Chronicle (villager diary and comfort), Trades (moved here from the General Market) and Jobs.
++ * Tabs: Chronicle (villager diary and comfort), Trades (moved here from the General Market), Jobs and Requests.
+  */
+ public class ManagementMenu extends AbstractContainerMenu {
+     public static final int TAB_LOG = 0;
+     public static final int TAB_TRADES = 1;
+     public static final int TAB_JOBS = 2;
++    public static final int TAB_REQUESTS = 3;
+ 
+     private final BlockPos blockPos;     // the Management Block
+     private final BlockPos marketPos;    // the General Market it is linked to
+@@ -55,6 +58,10 @@ public class ManagementMenu extends AbstractContainerMenu {
+     private Map<UUID, JobsPayload.VillagerJobs> jobs = Map.of();
+     @Nullable
+     private VillagerProfiler.Profile profile;
++    @Nullable
++    private RequestsPayload requests;
++    @Nullable
++    private RequestQuotePayload quote;
+ 
+     public ManagementMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
+         this(containerId, playerInventory, buf.readBlockPos(), buf.readBlockPos());
+@@ -80,6 +87,9 @@ public class ManagementMenu extends AbstractContainerMenu {
+         if (activeTab == TAB_JOBS) {
+             PacketDistributor.sendToPlayer(player, JobsPayload.build(level, marketPos, economy));
+         }
++        if (activeTab == TAB_REQUESTS) {
++            PacketDistributor.sendToPlayer(player, RequestsPayload.build(player, level, economy));
++        }
+     }
+ 
+     public void sendProfile(ServerPlayer player, ServerLevel level, @Nullable VillageEconomy economy, UUID villagerId) {
+@@ -122,8 +132,16 @@ public class ManagementMenu extends AbstractContainerMenu {
+         this.profile = profile;
+     }
+ 
++    public void setRequests(@Nullable RequestsPayload requests) {
++        this.requests = requests;
++    }
++
++    public void setQuote(@Nullable RequestQuotePayload quote) {
++        this.quote = quote;
++    }
++
+     public void setActiveTab(int tab) {
+-        this.activeTab = Mth.clamp(tab, TAB_LOG, TAB_JOBS);
++        this.activeTab = Mth.clamp(tab, TAB_LOG, TAB_REQUESTS);
+     }
+ 
+     // ------------------------------------------------------------------ getters
+@@ -189,6 +207,16 @@ public class ManagementMenu extends AbstractContainerMenu {
+         return profile;
+     }
+ 
++    @Nullable
++    public RequestsPayload getRequests() {
++        return requests;
++    }
++
++    @Nullable
++    public RequestQuotePayload getQuote() {
++        return quote;
++    }
++
+     // ------------------------------------------------------------------ menu plumbing
+ 
+     @Override
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+index c1313a9..8924b59 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+@@ -9,7 +9,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+ @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
+ public final class ModNetworking {
+     // Bump whenever a payload's wire format changes
+-    private static final String PROTOCOL_VERSION = "3";
++    private static final String PROTOCOL_VERSION = "4";
+ 
+     private ModNetworking() {}
+ 
+@@ -66,6 +66,12 @@ public final class ModNetworking {
+                 SetJobPayload::handleServer
+         );
+ 
++        registrar.playToServer(
++                RequestActionPayload.TYPE,
++                RequestActionPayload.STREAM_CODEC,
++                RequestActionPayload::handleServer
++        );
++
+         // ---- server -> client
+         registrar.playToClient(
+         		GeneralMarketSyncPayload.TYPE,
+@@ -102,5 +108,17 @@ public final class ModNetworking {
+                 JobsPayload.STREAM_CODEC,
+                 JobsPayload::handleClient
+         );
++
++        registrar.playToClient(
++                RequestsPayload.TYPE,
++                RequestsPayload.STREAM_CODEC,
++                RequestsPayload::handleClient
++        );
++
++        registrar.playToClient(
++                RequestQuotePayload.TYPE,
++                RequestQuotePayload.STREAM_CODEC,
++                RequestQuotePayload::handleClient
++        );
+     }
+ }
+\ No newline at end of file
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/RequestActionPayload.java b/src/main/java/com/create/EmeraldTycoon/network/RequestActionPayload.java
+new file mode 100644
+index 0000000..943c591
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/RequestActionPayload.java
+@@ -0,0 +1,116 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
++import com.create.EmeraldTycoon.economy.CraftingRequests;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.economy.VillagerRoster;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.npc.Villager;
++import net.neoforged.neoforge.network.PacketDistributor;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import java.util.UUID;
++
++/**
++ * Client -> server, from the Requests tab: place an order, cancel one, or ask what an order would cost.
++ * Fields an action does not use carry placeholders.
++ */
++public record RequestActionPayload(
++        ActionType action,
++        UUID villagerId,
++        ResourceLocation item,
++        int crafts,
++        UUID requestId
++) implements CustomPacketPayload {
++
++    public enum ActionType {
++        SUBMIT,
++        CANCEL,
++        QUOTE
++    }
++
++    private static final UUID NONE = new UUID(0L, 0L);
++    private static final ResourceLocation NO_ITEM = ResourceLocation.withDefaultNamespace("air");
++
++    public static RequestActionPayload submit(UUID villagerId, ResourceLocation item, int crafts) {
++        return new RequestActionPayload(ActionType.SUBMIT, villagerId, item, crafts, NONE);
++    }
++
++    public static RequestActionPayload cancel(UUID requestId) {
++        return new RequestActionPayload(ActionType.CANCEL, NONE, NO_ITEM, 1, requestId);
++    }
++
++    public static RequestActionPayload quote(ResourceLocation item, int crafts) {
++        return new RequestActionPayload(ActionType.QUOTE, NONE, item, crafts, NONE);
++    }
++
++    public static final Type<RequestActionPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "request_action"));
++
++    public static final StreamCodec<FriendlyByteBuf, RequestActionPayload> STREAM_CODEC =
++            StreamCodec.of(RequestActionPayload::write, RequestActionPayload::read);
++
++    private static void write(FriendlyByteBuf buf, RequestActionPayload p) {
++        buf.writeEnum(p.action);
++        buf.writeUUID(p.villagerId);
++        buf.writeResourceLocation(p.item);
++        buf.writeVarInt(p.crafts);
++        buf.writeUUID(p.requestId);
++    }
++
++    private static RequestActionPayload read(FriendlyByteBuf buf) {
++        return new RequestActionPayload(buf.readEnum(ActionType.class), buf.readUUID(),
++                buf.readResourceLocation(), buf.readVarInt(), buf.readUUID());
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleServer(RequestActionPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (!(context.player() instanceof ServerPlayer player)
++                    || !(player.containerMenu instanceof ManagementMenu menu)
++                    || !menu.stillValid(player)) {
++                return;
++            }
++            ServerLevel level = player.serverLevel();
++            BlockPos market = menu.getMarketPos();
++            if (!level.isLoaded(market) || !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity marketBE)) {
++                return;
++            }
++
++            if (payload.action == ActionType.QUOTE) {
++                CraftingRequests.Quote quote = CraftingRequests.quote(level, payload.item, payload.crafts);
++                PacketDistributor.sendToPlayer(player, new RequestQuotePayload(
++                        payload.item, payload.crafts, quote.fee(), quote.resultCount(), quote.problem()));
++                return;
++            }
++
++            VillageEconomy economy = marketBE.syncAndGetEconomy(level);
++            if (economy == null) {
++                menu.syncToPlayer(player, null, level, "No linked village.");
++                return;
++            }
++            String status;
++            if (payload.action == ActionType.SUBMIT) {
++                Villager villager = VillagerRoster.find(level, market, payload.villagerId);
++                status = villager == null
++                        ? "That villager isn't nearby any more."
++                        : CraftingRequests.place(level, player, economy, villager, payload.item, payload.crafts);
++            } else {
++                status = CraftingRequests.cancel(level, player, economy, payload.requestId);
++            }
++            menu.syncToPlayer(player, economy, level, status);
++        });
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/RequestQuotePayload.java b/src/main/java/com/create/EmeraldTycoon/network/RequestQuotePayload.java
+new file mode 100644
+index 0000000..1324e1b
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/RequestQuotePayload.java
+@@ -0,0 +1,51 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++/** Server -> client: the fee for ordering this many crafts of an item, or why it can't be ordered (problem). */
++public record RequestQuotePayload(
++        ResourceLocation item,
++        int crafts,
++        long fee,
++        int resultCount,
++        String problem
++) implements CustomPacketPayload {
++
++    public static final Type<RequestQuotePayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "request_quote"));
++
++    public static final StreamCodec<FriendlyByteBuf, RequestQuotePayload> STREAM_CODEC =
++            StreamCodec.of(RequestQuotePayload::write, RequestQuotePayload::read);
++
++    private static void write(FriendlyByteBuf buf, RequestQuotePayload p) {
++        buf.writeResourceLocation(p.item);
++        buf.writeVarInt(p.crafts);
++        buf.writeVarLong(p.fee);
++        buf.writeVarInt(p.resultCount);
++        buf.writeUtf(p.problem != null ? p.problem : "");
++    }
++
++    private static RequestQuotePayload read(FriendlyByteBuf buf) {
++        return new RequestQuotePayload(buf.readResourceLocation(), buf.readVarInt(), buf.readVarLong(),
++                buf.readVarInt(), buf.readUtf());
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleClient(RequestQuotePayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
++                menu.setQuote(payload);
++            }
++        });
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/RequestsPayload.java b/src/main/java/com/create/EmeraldTycoon/network/RequestsPayload.java
+new file mode 100644
+index 0000000..ca69b06
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/network/RequestsPayload.java
+@@ -0,0 +1,175 @@
++package com.create.EmeraldTycoon.network;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import com.create.EmeraldTycoon.economy.CraftingRequest;
++import com.create.EmeraldTycoon.economy.CraftingRequests;
++import com.create.EmeraldTycoon.economy.RequestBlacklist;
++import com.create.EmeraldTycoon.economy.VillageEconomy;
++import com.create.EmeraldTycoon.economy.VillagerNames;
++import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
++import com.create.EmeraldTycoon.menu.ManagementMenu;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.codec.StreamCodec;
++import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.neoforged.neoforge.network.handling.IPayloadContext;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.UUID;
++
++/**
++ * Server -> client: everything the Requests tab needs besides the recipes (the client already has those):
++ * the server's limits and blacklist, the village stock (ingredients come from it) and the village's open orders.
++ */
++public record RequestsPayload(
++        boolean enabled,
++        List<String> blacklist,
++        int maxCrafts,
++        int craftsPerDay,
++        int maxQueue,
++        List<StockEntry> stock,
++        List<RequestInfo> requests
++) implements CustomPacketPayload {
++
++    public static final int MAX_BLACKLIST = 256;
++    public static final int MAX_STOCK = 512;
++    public static final int MAX_REQUESTS = 64;
++
++    public record StockEntry(ResourceLocation item, int count) {}
++
++    /**
++     * villagerName comes from the server so orders for a villager who has since died still show.
++     * waiting: the village stock cannot cover a single craft right now.
++     * canCancel: the viewer owns the order or is an operator.
++     */
++    public record RequestInfo(
++            UUID id,
++            UUID villagerId,
++            String villagerName,
++            ResourceLocation item,
++            int resultCount,
++            int done,
++            int total,
++            String owner,
++            boolean canCancel,
++            boolean waiting,
++            long feePaid
++    ) {}
++
++    public static final Type<RequestsPayload> TYPE =
++            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "requests"));
++
++    public static final StreamCodec<FriendlyByteBuf, RequestsPayload> STREAM_CODEC =
++            StreamCodec.of(RequestsPayload::write, RequestsPayload::read);
++
++    public static RequestsPayload build(ServerPlayer player, ServerLevel level, VillageEconomy economy) {
++        List<StockEntry> stock = new ArrayList<>();
++        for (Map.Entry<ResourceLocation, Integer> e : economy.getAllItemStock().entrySet()) {
++            if (stock.size() >= MAX_STOCK) {
++                break;
++            }
++            stock.add(new StockEntry(e.getKey(), e.getValue()));
++        }
++        List<RequestInfo> requests = new ArrayList<>();
++        Map<ResourceLocation, Boolean> waitingByItem = new HashMap<>();   // several orders often share an item
++        for (CraftingRequest r : EconomyDatabaseManager.getRequests(economy.getVillageId())) {
++            if (requests.size() >= MAX_REQUESTS) {
++                break;
++            }
++            requests.add(new RequestInfo(r.id(), r.villagerId(), VillagerNames.nameFor(r.villagerId()), r.item(),
++                    r.resultCount(), r.done(), r.total(), r.ownerName(),
++                    r.ownerId().equals(player.getUUID()) || player.hasPermissions(2),
++                    waitingByItem.computeIfAbsent(r.item(), item -> CraftingRequests.isWaiting(level, economy, item)),
++                    r.feePaid()));
++        }
++        return new RequestsPayload(
++                EmeraldTycoonConfig.REQUESTS_ENABLED.get(),
++                RequestBlacklist.configured(),
++                EmeraldTycoonConfig.REQUEST_MAX_CRAFTS.get(),
++                EmeraldTycoonConfig.REQUEST_CRAFTS_PER_DAY.get(),
++                EmeraldTycoonConfig.REQUEST_MAX_QUEUE.get(),
++                stock,
++                requests);
++    }
++
++    private static void write(FriendlyByteBuf buf, RequestsPayload p) {
++        buf.writeBoolean(p.enabled);
++        List<String> blacklist = p.blacklist.size() > MAX_BLACKLIST ? p.blacklist.subList(0, MAX_BLACKLIST) : p.blacklist;
++        buf.writeVarInt(blacklist.size());
++        for (String entry : blacklist) {
++            buf.writeUtf(entry, 256);
++        }
++        buf.writeVarInt(p.maxCrafts);
++        buf.writeVarInt(p.craftsPerDay);
++        buf.writeVarInt(p.maxQueue);
++
++        List<StockEntry> stock = p.stock.size() > MAX_STOCK ? p.stock.subList(0, MAX_STOCK) : p.stock;
++        buf.writeVarInt(stock.size());
++        for (StockEntry s : stock) {
++            buf.writeResourceLocation(s.item());
++            buf.writeVarInt(s.count());
++        }
++
++        List<RequestInfo> requests = p.requests.size() > MAX_REQUESTS ? p.requests.subList(0, MAX_REQUESTS) : p.requests;
++        buf.writeVarInt(requests.size());
++        for (RequestInfo r : requests) {
++            buf.writeUUID(r.id());
++            buf.writeUUID(r.villagerId());
++            buf.writeUtf(r.villagerName());
++            buf.writeResourceLocation(r.item());
++            buf.writeVarInt(r.resultCount());
++            buf.writeVarInt(r.done());
++            buf.writeVarInt(r.total());
++            buf.writeUtf(r.owner());
++            buf.writeBoolean(r.canCancel());
++            buf.writeBoolean(r.waiting());
++            buf.writeVarLong(r.feePaid());
++        }
++    }
++
++    private static RequestsPayload read(FriendlyByteBuf buf) {
++        boolean enabled = buf.readBoolean();
++        int blacklistCount = Math.min(MAX_BLACKLIST, Math.max(0, buf.readVarInt()));
++        List<String> blacklist = new ArrayList<>(blacklistCount);
++        for (int i = 0; i < blacklistCount; i++) {
++            blacklist.add(buf.readUtf(256));
++        }
++        int maxCrafts = buf.readVarInt();
++        int craftsPerDay = buf.readVarInt();
++        int maxQueue = buf.readVarInt();
++
++        int stockCount = Math.min(MAX_STOCK, Math.max(0, buf.readVarInt()));
++        List<StockEntry> stock = new ArrayList<>(stockCount);
++        for (int i = 0; i < stockCount; i++) {
++            stock.add(new StockEntry(buf.readResourceLocation(), buf.readVarInt()));
++        }
++
++        int requestCount = Math.min(MAX_REQUESTS, Math.max(0, buf.readVarInt()));
++        List<RequestInfo> requests = new ArrayList<>(requestCount);
++        for (int i = 0; i < requestCount; i++) {
++            requests.add(new RequestInfo(buf.readUUID(), buf.readUUID(), buf.readUtf(), buf.readResourceLocation(),
++                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(),
++                    buf.readBoolean(), buf.readBoolean(), buf.readVarLong()));
++        }
++        return new RequestsPayload(enabled, blacklist, maxCrafts, craftsPerDay, maxQueue, stock, requests);
++    }
++
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
++
++    public static void handleClient(RequestsPayload payload, IPayloadContext context) {
++        context.enqueueWork(() -> {
++            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
++                menu.setRequests(payload);
++            }
++        });
++    }
++}

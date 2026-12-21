@@ -12,11 +12,15 @@ import net.minecraft.world.item.Item;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** One in-game day: villagers consume stock, then work, earn and gain XP. */
+/**
+ * One in-game day: every villager picks today's job, the village's stock covers what those jobs use up,
+ * then working villagers produce, earn and gain XP.
+ */
 public final class DailyVillageEconomy {
     private DailyVillageEconomy() {}
 
@@ -29,9 +33,23 @@ public final class DailyVillageEconomy {
     ) {
         RandomSource random = level.random;
 
+        // 0. Decide today's job for everyone. Food is always needed; supplies and inputs only when working
+        Map<Villager, JobPlanner.Plan> plans = new LinkedHashMap<>();
+        Map<Villager, List<ProfessionTables.Entry>> needsOf = new HashMap<>();
+        Map<Item, Double> demand = new HashMap<>();
+        for (Villager villager : villagers) {
+            JobPlanner.Plan plan = JobPlanner.plan(economy, villager, random);
+            List<ProfessionTables.Entry> needs = JobPlanner.needs(villager, plan);
+            plans.put(villager, plan);
+            needsOf.put(villager, needs);
+            for (ProfessionTables.Entry need : needs) {
+                demand.merge(need.item(), need.amount(), Double::sum);
+            }
+        }
+
         // 1. Consume the village's combined needs, remembering how much of each was met
         Map<Item, Double> filled = new HashMap<>();
-        VillageNeeds.dailyDemand(villagers).forEach((item, amount) -> {
+        demand.forEach((item, amount) -> {
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
             int units = randomRound(amount, random);
             int stock = economy.getItemStock(id);
@@ -47,24 +65,32 @@ public final class DailyVillageEconomy {
 
         // 2. Each working villager produces according to how well supplied they were
         for (Villager villager : villagers) {
-            List<ProfessionTables.Entry> pool = ProfessionTables.producedBy(villager);
-            if (pool.isEmpty()) {
+            if (ProfessionTables.producedBy(villager).isEmpty()) {
                 continue; // unemployed and nitwits only consume
             }
+            JobPlanner.Plan plan = plans.get(villager);
+            List<ProfessionTables.Entry> needs = needsOf.get(villager);
             double weight = 0.0;
             double met = 0.0;
-            for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
+            for (ProfessionTables.Entry need : needs) {
                 weight += need.amount();
                 met += need.amount() * filled.getOrDefault(need.item(), 0.0);
             }
-            double satisfaction = weight > 0.0 ? met / weight : 0.0;
+            double satisfaction = weight > 0.0 ? met / weight : 1.0;
             int levelBefore = villager.getVillagerData().getLevel();
+
+            if (plan.idle()) {
+                // Resting: no output, wages or XP, and only the every-day needs were used
+                writeDiary(economy, villager, day, plan, null, 0L, needs, filled, levelBefore);
+                continue;
+            }
+
             String made = null;
             long wage = 0L;
 
             // Even an unsupplied villager sometimes works, so a dead village can restart
             if (random.nextDouble() < subsistence + (1.0 - subsistence) * satisfaction) {
-                ProfessionTables.Entry pick = chooseProduct(economy, villager, pool, random);
+                ProfessionTables.Entry pick = plan.product();
                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(pick.item());
                 float scarcity = biome.forCategory(PriceCatalog.resolve(pick.item()).category());
                 double yield = pick.amount() * economy.getComfortMultiplier() / scarcity;
@@ -82,26 +108,11 @@ public final class DailyVillageEconomy {
                 addXp(villager, randomRound(EmeraldTycoonConfig.DAILY_VILLAGER_XP.get() * satisfaction, random));
             }
 
-            writeDiary(economy, villager, day, made, wage, filled, levelBefore);
+            writeDiary(economy, villager, day, plan, made, wage, needs, filled, levelBefore);
         }
-    }
 
-    /** The villager's assigned item if it is still unlocked, otherwise a random pick like before. */
-    private static ProfessionTables.Entry chooseProduct(
-            VillageEconomy economy,
-            Villager villager,
-            List<ProfessionTables.Entry> pool,
-            RandomSource random
-    ) {
-        ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
-        if (assigned != null) {
-            for (ProfessionTables.Entry entry : pool) {
-                if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(assigned)) {
-                    return entry;
-                }
-            }
-        }
-        return pool.get(random.nextInt(pool.size()));
+        // 3. Crafting requests from players: villagers work on them on top of their normal job
+        CraftingRequests.processDay(level, economy, villagers, day);
     }
 
     /** Up to three diary lines per working villager per day. {@code made} is null when nothing was produced. */
@@ -109,14 +120,18 @@ public final class DailyVillageEconomy {
             VillageEconomy economy,
             Villager villager,
             int day,
+            JobPlanner.Plan plan,
             String made,
             long wage,
+            List<ProfessionTables.Entry> needs,
             Map<Item, Double> filled,
             int levelBefore
     ) {
         UUID village = economy.getVillageId();
         UUID who = villager.getUUID();
-        if (made != null) {
+        if (plan.idle()) {
+            VillagerLog.add(village, who, day, "Rested for the day.");
+        } else if (made != null) {
             VillagerLog.add(village, who, day, "Made " + made + (wage > 0L ? " and earned " + wage + "f." : "."));
         } else {
             VillagerLog.add(village, who, day, wage > 0L
@@ -124,7 +139,7 @@ public final class DailyVillageEconomy {
                     : "Had a slow day with nothing to show for it.");
         }
         List<String> lacking = new ArrayList<>();
-        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
+        for (ProfessionTables.Entry need : needs) {
             if (filled.getOrDefault(need.item(), 0.0) < 1.0 && lacking.size() < 3) {
                 lacking.add(need.item().getDescription().getString());
             }

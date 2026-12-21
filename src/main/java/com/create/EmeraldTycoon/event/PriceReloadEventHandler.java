@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.ProfessionTables;
+import com.create.EmeraldTycoon.economy.RequestLists;
 
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -21,6 +22,7 @@ public final class PriceReloadEventHandler {
     	PriceCatalog.reload();
         BiomePriceManager.loadOrCreate();
         ProfessionTables.reload();
+        RequestLists.reload();
     }
 
     @SubscribeEvent
@@ -29,6 +31,7 @@ public final class PriceReloadEventHandler {
             BiomePriceManager.loadOrCreate();
             PriceCatalog.reload();
             ProfessionTables.reload();
+            RequestLists.reload();
         });
     }
     

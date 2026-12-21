@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
+import com.create.EmeraldTycoon.economy.JobPlanner;
 import com.create.EmeraldTycoon.economy.ProfessionTables;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
@@ -23,7 +24,7 @@ import java.util.UUID;
 
 /**
  * Client -> server: choose what a villager produces each day.
- * An empty item means "back to a random pick". With applyToProfession the choice is copied to every
+ * An empty item means "back to a random pick" and emeraldtycoon:idle means "rest, no job". With applyToProfession the choice is copied to every
  * villager of the same profession in the village (each one still has to have the tier unlocked).
  */
 public record SetJobPayload(UUID villagerId, String item, boolean applyToProfession) implements CustomPacketPayload {
@@ -92,7 +93,7 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
 
             int changed = 0;
             for (Villager v : targets) {
-                if (item != null && !isUnlocked(v, item)) {
+                if (item != null && !canDo(v, item)) {
                     continue;
                 }
                 economy.setJobAssignment(v.getUUID(), item);
@@ -101,7 +102,9 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
 
             String status;
             if (changed == 0) {
-                status = "That item isn't unlocked yet.";
+                status = JobPlanner.IDLE.equals(item) ? "That villager has no job to pause." : "That item isn't unlocked yet.";
+            } else if (JobPlanner.IDLE.equals(item)) {
+                status = changed + (changed == 1 ? " villager" : " villagers") + " will rest and only use their daily needs.";
             } else if (item == null) {
                 status = "Back to a random pick for " + changed + (changed == 1 ? " villager." : " villagers.");
             } else {
@@ -112,7 +115,11 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
         });
     }
 
-    private static boolean isUnlocked(Villager villager, ResourceLocation item) {
+    /** Idle needs a job to pause; anything else has to be an unlocked product. */
+    private static boolean canDo(Villager villager, ResourceLocation item) {
+        if (JobPlanner.IDLE.equals(item)) {
+            return !ProfessionTables.producedBy(villager).isEmpty();
+        }
         for (ProfessionTables.Entry entry : ProfessionTables.producedBy(villager)) {
             if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(item)) {
                 return true;

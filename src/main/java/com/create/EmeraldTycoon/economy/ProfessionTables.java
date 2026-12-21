@@ -24,14 +24,27 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** What each profession consumes and produces, from config/emeraldtycoon/professions/*.json. */
+/**
+ * What villagers consume and produce, from config/emeraldtycoon/jobs/*.json.
+ *
+ * common.json  "consumes": needed every day by every villager (food).
+ * <profession>.json  "supplies": needed on days the villager is working (fuel, tools).
+ *                    "produces": the products to choose from, each with a tier, a daily amount and optional
+ *                    "inputs": the items used up each day that product is made.
+ */
 public final class ProfessionTables {
     private ProfessionTables() {}
 
-    public record Entry(Item item, int tier, double amount) {}
-    public record Table(List<Entry> consumes, List<Entry> produces) {}
+    /** inputs is only filled for products: what making one day of it uses up. */
+    public record Entry(Item item, int tier, double amount, List<Entry> inputs) {
+        public Entry(Item item, int tier, double amount) {
+            this(item, tier, amount, List.of());
+        }
+    }
 
-    private static final Table EMPTY = new Table(List.of(), List.of());
+    public record Table(List<Entry> consumes, List<Entry> supplies, List<Entry> produces) {}
+
+    private static final Table EMPTY = new Table(List.of(), List.of(), List.of());
     private static final String[] DEFAULTS = {
             "common", "none", "nitwit", "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman",
             "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith"
@@ -41,7 +54,7 @@ public final class ProfessionTables {
     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();   // professions with no file
 
     public static synchronized void reload() {
-        Path dir = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("professions");
+        Path dir = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("jobs");
         Map<String, Table> loaded = new HashMap<>();
         try {
             Files.createDirectories(dir);
@@ -53,7 +66,7 @@ public final class ProfessionTables {
                     String name = file.getFileName().toString().replace(".json", "");
                     try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                         JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
-                        loaded.put(name, new Table(read(root, "consumes"), read(root, "produces")));
+                        loaded.put(name, new Table(read(root, "consumes"), read(root, "supplies"), read(root, "produces")));
                     } catch (IOException | RuntimeException e) {
                         EmeraldTycoonMain.LOGGER.error("Skipping bad profession file {}", file, e);
                     }
@@ -67,11 +80,14 @@ public final class ProfessionTables {
         }
     }
 
-    /** Entries this villager has unlocked. Consumption includes the shared "common" list. */
-    public static List<Entry> consumedBy(Villager villager) {
-        List<Entry> out = new ArrayList<>(unlocked(tables.getOrDefault("common", EMPTY).consumes(), villager));
-        out.addAll(unlocked(tableFor(villager).consumes(), villager));
-        return out;
+    /** What every villager needs every day, whatever they do (the shared "common" list). */
+    public static List<Entry> upkeep(Villager villager) {
+        return unlocked(tables.getOrDefault("common", EMPTY).consumes(), villager);
+    }
+
+    /** What the villager's profession uses up on days they are working. */
+    public static List<Entry> suppliesFor(Villager villager) {
+        return unlocked(tableFor(villager).supplies(), villager);
     }
 
     public static List<Entry> producedBy(Villager villager) {
@@ -91,7 +107,7 @@ public final class ProfessionTables {
         if (table == null) {
             if (WARNED.add(key)) {
                 EmeraldTycoonMain.LOGGER.warn(
-                        "No economy file for profession {}. Add config/{}/professions/{}.json",
+                        "No job file for profession {}. Add config/{}/jobs/{}.json",
                         id, EmeraldTycoonMain.MODID, key);
             }
             return EMPTY;
@@ -117,9 +133,11 @@ public final class ProfessionTables {
                 EmeraldTycoonMain.LOGGER.warn("Unknown item in profession file: {}", o.get("item"));
                 continue;
             }
+            List<Entry> inputs = o.has("inputs") ? read(o, "inputs") : List.of();
             out.add(new Entry(BuiltInRegistries.ITEM.get(id),
                     o.has("tier") ? o.get("tier").getAsInt() : 1,
-                    o.has("amount") ? Math.max(0.0, o.get("amount").getAsDouble()) : 1.0));
+                    o.has("amount") ? Math.max(0.0, o.get("amount").getAsDouble()) : 1.0,
+                    inputs));
         }
         return List.copyOf(out);
     }
@@ -128,7 +146,7 @@ public final class ProfessionTables {
         if (Files.exists(target)) {
             return;
         }
-        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_professions/" + name + ".json";
+        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_jobs/" + name + ".json";
         try (InputStream in = ProfessionTables.class.getResourceAsStream(resource)) {
             if (in != null) {
                 Files.copy(in, target);

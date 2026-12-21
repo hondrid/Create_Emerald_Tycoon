@@ -1,0 +1,2194 @@
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+index 386d735..d79f212 100644
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+@@ -1,8 +1,10 @@
+ package com.create.EmeraldTycoon.client.screen;
+ 
++import com.create.EmeraldTycoon.economy.JobPlanner;
+ import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
+ import com.create.EmeraldTycoon.menu.ManagementMenu;
+ import com.create.EmeraldTycoon.network.JobsPayload;
++import com.create.EmeraldTycoon.network.JobsPayload.ItemAmount;
+ import com.create.EmeraldTycoon.network.JobsPayload.JobOption;
+ import com.create.EmeraldTycoon.network.JobsPayload.NeedInfo;
+ import com.create.EmeraldTycoon.network.SetJobPayload;
+@@ -26,15 +28,19 @@ import java.util.Map;
+ import java.util.UUID;
+ 
+ /**
+- * Jobs tab: pick what each working villager produces every day, from the profession's list.
+- * Tiers the villager has not reached are shown locked. Shift-click applies the choice to every
+- * villager of the same profession in the village. Below the products it lists what the villager
+- * uses up each day and whether the village stock covers it.
++ * Jobs tab: choose what each working villager does every day: make one of their profession's products,
++ * pick at random, or rest. Tiers the villager has not reached are shown locked. Shift-click applies the
++ * choice to every villager of the same profession in the village.
++ *
++ * Each product lists the items one day of making it uses up. Below the products the selected villager's
++ * needs are split into what they use every day (food) and what the job adds on working days.
+  */
+ final class JobsPanel {
+     private static final int HEADER_H = 40;
+-    private static final int ROW_H = 20;
+-    private static final int NEEDS_HEAD_H = 12;
++    private static final int TOP_H = 28;        // random / idle / product rows
++    private static final int NEED_H = 20;
++    private static final int SUPPLY_HEAD_H = 12;
++    private static final int SUB_HEAD_H = 11;
+ 
+     private final Font font;
+     private final ManagementMenu menu;
+@@ -60,15 +66,43 @@ final class JobsPanel {
+         return stacks.computeIfAbsent(id, key -> new ItemStack(BuiltInRegistries.ITEM.get(key)));
+     }
+ 
+-    /** Total height of the scrolling area: product rows, then the needs header and rows. */
++    private String nameOf(ResourceLocation id) {
++        return stackOf(id).getHoverName().getString();
++    }
++
++    private static int subHeaders(JobsPayload.VillagerJobs jobs) {
++        boolean daily = false;
++        boolean job = false;
++        for (NeedInfo need : jobs.needs()) {
++            if (need.job()) {
++                job = true;
++            } else {
++                daily = true;
++            }
++        }
++        return (daily ? 1 : 0) + (job ? 1 : 0);
++    }
++
++    /** Height of the scrolling area: random, idle and product rows, then the needs section. */
+     private static int contentHeight(JobsPayload.VillagerJobs jobs) {
+-        int height = (jobs.options().size() + 1) * ROW_H;
++        int height = (jobs.options().size() + 2) * TOP_H;
+         if (!jobs.needs().isEmpty()) {
+-            height += NEEDS_HEAD_H + jobs.needs().size() * ROW_H;
++            height += SUPPLY_HEAD_H + subHeaders(jobs) * SUB_HEAD_H + jobs.needs().size() * NEED_H;
+         }
+         return height + 2;
+     }
+ 
++    private String inputsText(JobOption option) {
++        if (option.inputs().isEmpty()) {
++            return "Uses: nothing extra";
++        }
++        List<String> parts = new ArrayList<>();
++        for (ItemAmount in : option.inputs()) {
++            parts.add(formatAmount(in.amount()) + " " + nameOf(in.item()));
++        }
++        return "Uses: " + String.join(", ", parts);
++    }
++
+     void render(GuiGraphics g, int x, int y, int w, int h, int mouseX, int mouseY) {
+         px = x;
+         py = y;
+@@ -96,73 +130,97 @@ final class JobsPanel {
+             shownFor = sel.id();
+             scroll = 0.0;
+         }
++        boolean idle = JobPlanner.IDLE.equals(jobs.assigned());
+ 
+         g.drawString(font, PanelText.fit(font, sel.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
+         String sub = PanelText.professionLabel(sel.professionId()) + "  Lv " + sel.level();
+         g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
+-        String current = jobs.assigned() == null ? "Making: random pick" : "Making: " + nameOf(jobs.assigned());
++        String current = idle ? "Doing: resting (no job)"
++                : jobs.assigned() == null ? "Making: random pick"
++                : "Making: " + nameOf(jobs.assigned());
+         g.drawString(font, PanelText.fit(font, current, dw - 8), dx + 4, y + 24,
+                 jobs.assigned() == null ? PanelText.MUTED : PanelText.ACCENT, false);
+ 
+         int top = y + HEADER_H;
+         int bottom = y + h - 1;
+-        int rows = jobs.options().size() + 1;
++        int rows = jobs.options().size() + 2;
+         scroll = Mth.clamp(scroll, 0.0, Math.max(0, contentHeight(jobs) - (h - HEADER_H)));
+ 
+         g.enableScissor(dx + 1, top, dx + dw - 1, bottom);
+         int oy = top + 1 - (int) scroll;
+         for (int i = 0; i < rows; i++) {
+             boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
+-                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + ROW_H - 2, bottom);
+-            JobOption option = i == 0 ? null : jobs.options().get(i - 1);
++                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + TOP_H - 2, bottom);
++            JobOption option = i < 2 ? null : jobs.options().get(i - 2);
+             boolean locked = option != null && option.tier() > sel.level();
+-            boolean chosen = option == null ? jobs.assigned() == null : option.item().equals(jobs.assigned());
++            boolean chosen = i == 0 ? jobs.assigned() == null
++                    : i == 1 ? idle
++                    : option.item().equals(jobs.assigned());
+ 
+             int bg = chosen ? 0x663CCB7F
+                     : locked ? 0x22FFFFFF
+                     : rowHover ? 0x553CCB7F : 0x333CCB7F;
+-            g.fill(dx + 2, oy, dx + dw - 2, oy + ROW_H - 2, bg);
++            g.fill(dx + 2, oy, dx + dw - 2, oy + TOP_H - 2, bg);
+ 
+-            if (option == null) {
+-                g.drawString(font, "Random pick each day", dx + 6, oy + 2, chosen ? PanelText.ACCENT : PanelText.TEXT, false);
+-                g.drawString(font, PanelText.fit(font, "Any item they have unlocked", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
++            int textColor = chosen ? PanelText.ACCENT : PanelText.TEXT;
++            if (i == 0) {
++                g.drawString(font, "Random pick each day", dx + 6, oy + 2, textColor, false);
++                g.drawString(font, PanelText.fit(font, "Any product they have unlocked", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
++                g.drawString(font, PanelText.fit(font, "Needs: average of those products", dw - 14), dx + 6, oy + 18, PanelText.MUTED, false);
++            } else if (i == 1) {
++                g.drawString(font, "Idle (no job)", dx + 6, oy + 2, textColor, false);
++                g.drawString(font, PanelText.fit(font, "No output, wages or XP", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
++                g.drawString(font, PanelText.fit(font, "Only needs their every-day items", dw - 14), dx + 6, oy + 18, PanelText.MUTED, false);
+             } else {
+                 ItemStack stack = stackOf(option.item());
+-                g.renderItem(stack, dx + 4, oy + 1);
++                g.renderItem(stack, dx + 4, oy + 5);
+                 int tx = dx + 24;
+                 int textW = dw - 30;
+                 g.drawString(font, PanelText.fit(font, nameOf(option.item()), textW), tx, oy + 2,
+-                        locked ? PanelText.MUTED : chosen ? PanelText.ACCENT : PanelText.TEXT, false);
++                        locked ? PanelText.MUTED : textColor, false);
+                 String detail = locked
+                         ? "Unlocks at level " + option.tier()
+                         : String.format(Locale.ROOT, "Tier %d  %.1f/day  stock %d", option.tier(), option.yieldPerDay(), option.stock());
+                 g.drawString(font, PanelText.fit(font, detail, textW), tx, oy + 10,
+                         locked ? PanelText.WARN : PanelText.MUTED, false);
++                g.drawString(font, PanelText.fit(font, inputsText(option), textW), tx, oy + 18,
++                        locked ? PanelText.MUTED : PanelText.WARN, false);
+                 if (mouseX >= dx + 4 && mouseX < dx + 20
+-                        && mouseY >= Math.max(oy + 1, top) && mouseY < Math.min(oy + 17, bottom)) {
++                        && mouseY >= Math.max(oy + 5, top) && mouseY < Math.min(oy + 21, bottom)) {
+                     hoverStack = stack;
+                 }
+             }
+ 
+             if (rowHover && hoverStack.isEmpty()) {
+-                hoverTip = tooltipFor(option, locked, sel);
++                hoverTip = tooltipFor(i, option, locked, sel);
+             }
+-            oy += ROW_H;
++            oy += TOP_H;
+         }
+ 
+-        // What this villager uses up every day, and whether the village stock covers it
++        // What this villager uses up, and whether the village stock covers it
+         if (!jobs.needs().isEmpty()) {
+             int pct = Math.round(jobs.supply() * 100.0f);
+             int supplyColor = jobs.supply() >= 0.999f ? PanelText.ACCENT : jobs.supply() >= 0.5f ? PanelText.WARN : PanelText.BAD;
+-            g.drawString(font, PanelText.fit(font, "Needs each day  (supplied " + pct + "%)", dw - 12),
+-                    dx + 6, oy + 2, supplyColor, false);
+-            oy += NEEDS_HEAD_H;
++            String pctText = "supplied " + pct + "%";
++            String label = idle ? "Needs (resting)"
++                    : jobs.assigned() == null ? "Needs (random pick)"
++                    : "Needs (making " + nameOf(jobs.assigned()) + ")";
++            int labelW = dw - 14 - font.width(pctText);
++            g.drawString(font, PanelText.fit(font, label, labelW), dx + 6, oy + 2, PanelText.TEXT, false);
++            g.drawString(font, pctText, dx + dw - 6 - font.width(pctText), oy + 2, supplyColor, false);
++            oy += SUPPLY_HEAD_H;
+ 
++            Boolean lastKind = null;
+             for (NeedInfo need : jobs.needs()) {
++                if (lastKind == null || lastKind != need.job()) {
++                    lastKind = need.job();
++                    g.drawString(font, need.job() ? "While working" : "Every day", dx + 6, oy + 1, PanelText.MUTED, false);
++                    oy += SUB_HEAD_H;
++                }
+                 boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
+-                        && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + ROW_H - 2, bottom);
++                        && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + NEED_H - 2, bottom);
+                 boolean lacking = need.fill() < 0.999f;
+-                g.fill(dx + 2, oy, dx + dw - 2, oy + ROW_H - 2, lacking ? 0x33E5584F : 0x22FFFFFF);
++                g.fill(dx + 2, oy, dx + dw - 2, oy + NEED_H - 2, lacking ? 0x33E5584F : 0x22FFFFFF);
+ 
+                 ItemStack stack = stackOf(need.item());
+                 g.renderItem(stack, dx + 4, oy + 1);
+@@ -179,16 +237,16 @@ final class JobsPanel {
+                     hoverStack = stack;
+                 }
+                 if (rowHover && hoverStack.isEmpty()) {
+-                    hoverTip = needTooltip(sel);
++                    hoverTip = needTooltip(need, sel);
+                 }
+-                oy += ROW_H;
++                oy += NEED_H;
+             }
+         }
+         g.disableScissor();
+ 
+-        if (contentHeight(jobs) > h - HEADER_H) {
++        int total = contentHeight(jobs);
++        if (total > h - HEADER_H) {
+             int viewH = h - HEADER_H - 1;
+-            int total = contentHeight(jobs);
+             int trackX = dx + dw - 3;
+             g.fill(trackX, top, trackX + 2, top + viewH, 0xFF14181D);
+             int thumbH = Math.max(8, Math.round(viewH * (viewH / (float) total)));
+@@ -209,24 +267,34 @@ final class JobsPanel {
+         return text;
+     }
+ 
+-    private List<Component> tooltipFor(@Nullable JobOption option, boolean locked, VillagerInfo sel) {
++    private List<Component> tooltipFor(int row, @Nullable JobOption option, boolean locked, VillagerInfo sel) {
+         List<Component> tip = new ArrayList<>();
+-        if (locked) {
++        if (option != null && locked) {
+             tip.add(Component.literal("Locked").withStyle(ChatFormatting.RED));
+             tip.add(Component.literal("Unlocks when " + sel.name() + " reaches level " + option.tier() + ".")
+                     .withStyle(ChatFormatting.GRAY));
+-            return tip;
++        } else {
++            tip.add(Component.literal(row == 0 ? "Click: pick a random product each day"
++                    : row == 1 ? "Click: rest, no job"
++                    : "Click: make this every day").withStyle(ChatFormatting.GREEN));
++            tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
++                    + " in the village").withStyle(ChatFormatting.GRAY));
++        }
++        if (option != null) {
++            tip.add(Component.literal(option.inputs().isEmpty() ? "Uses nothing extra to make" : "Uses each day it is made:")
++                    .withStyle(ChatFormatting.YELLOW));
++            for (ItemAmount in : option.inputs()) {
++                tip.add(Component.literal("  " + formatAmount(in.amount()) + " x " + nameOf(in.item()))
++                        .withStyle(ChatFormatting.GRAY));
++            }
+         }
+-        tip.add(Component.literal(option == null ? "Click: go back to a random pick" : "Click: make this every day")
+-                .withStyle(ChatFormatting.GREEN));
+-        tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
+-                + " in the village").withStyle(ChatFormatting.GRAY));
+         return tip;
+     }
+ 
+-    private List<Component> needTooltip(VillagerInfo sel) {
++    private List<Component> needTooltip(NeedInfo need, VillagerInfo sel) {
+         List<Component> tip = new ArrayList<>();
+-        tip.add(Component.literal("Used up every day by " + sel.name()).withStyle(ChatFormatting.YELLOW));
++        tip.add(Component.literal(need.job() ? "Used up on days " + sel.name() + " is working"
++                : "Used up every day by " + sel.name()).withStyle(ChatFormatting.YELLOW));
+         tip.add(Component.literal("Taken from the village stock, which every villager shares.")
+                 .withStyle(ChatFormatting.GRAY));
+         tip.add(Component.literal("The less of this is covered, the less often they work,")
+@@ -244,10 +312,6 @@ final class JobsPanel {
+         }
+     }
+ 
+-    private String nameOf(ResourceLocation id) {
+-        return stackOf(id).getHoverName().getString();
+-    }
+-
+     boolean mouseClicked(double mouseX, double mouseY, int button) {
+         if (button != 0) {
+             return false;
+@@ -266,14 +330,16 @@ final class JobsPanel {
+         if (jobs == null) {
+             return true;
+         }
+-        // Only the product rows at the top are clickable; the needs section below is read-only
+-        int idx = (int) ((mouseY - top - 1 + scroll) / ROW_H);
+-        if (idx < 0 || idx > jobs.options().size()) {
++        // Only the rows at the top are clickable; the needs section below is read-only
++        int idx = (int) ((mouseY - top - 1 + scroll) / TOP_H);
++        if (idx < 0 || idx > jobs.options().size() + 1) {
+             return true;
+         }
+         String item = "";
+-        if (idx > 0) {
+-            JobOption option = jobs.options().get(idx - 1);
++        if (idx == 1) {
++            item = JobPlanner.IDLE.toString();
++        } else if (idx > 1) {
++            JobOption option = jobs.options().get(idx - 2);
+             if (option.tier() > sel.level()) {
+                 return true;   // still locked
+             }
+@@ -293,7 +359,7 @@ final class JobsPanel {
+             JobsPayload.VillagerJobs jobs = menu.getJobs().get(sel.id());
+             int content = jobs != null ? contentHeight(jobs) : 0;
+             double max = Math.max(0, content - (ph - HEADER_H));
+-            scroll = Mth.clamp(scroll - scrollY * ROW_H, 0.0, max);
++            scroll = Mth.clamp(scroll - scrollY * TOP_H, 0.0, max);
+             return true;
+         }
+         return false;
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+index 548c083..de9ea21 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+@@ -12,11 +12,15 @@ import net.minecraft.world.item.Item;
+ import java.lang.reflect.Method;
+ import java.util.ArrayList;
+ import java.util.HashMap;
++import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.UUID;
+ 
+-/** One in-game day: villagers consume stock, then work, earn and gain XP. */
++/**
++ * One in-game day: every villager picks today's job, the village's stock covers what those jobs use up,
++ * then working villagers produce, earn and gain XP.
++ */
+ public final class DailyVillageEconomy {
+     private DailyVillageEconomy() {}
+ 
+@@ -29,9 +33,23 @@ public final class DailyVillageEconomy {
+     ) {
+         RandomSource random = level.random;
+ 
++        // 0. Decide today's job for everyone. Food is always needed; supplies and inputs only when working
++        Map<Villager, JobPlanner.Plan> plans = new LinkedHashMap<>();
++        Map<Villager, List<ProfessionTables.Entry>> needsOf = new HashMap<>();
++        Map<Item, Double> demand = new HashMap<>();
++        for (Villager villager : villagers) {
++            JobPlanner.Plan plan = JobPlanner.plan(economy, villager, random);
++            List<ProfessionTables.Entry> needs = JobPlanner.needs(villager, plan);
++            plans.put(villager, plan);
++            needsOf.put(villager, needs);
++            for (ProfessionTables.Entry need : needs) {
++                demand.merge(need.item(), need.amount(), Double::sum);
++            }
++        }
++
+         // 1. Consume the village's combined needs, remembering how much of each was met
+         Map<Item, Double> filled = new HashMap<>();
+-        VillageNeeds.dailyDemand(villagers).forEach((item, amount) -> {
++        demand.forEach((item, amount) -> {
+             ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+             int units = randomRound(amount, random);
+             int stock = economy.getItemStock(id);
+@@ -47,24 +65,32 @@ public final class DailyVillageEconomy {
+ 
+         // 2. Each working villager produces according to how well supplied they were
+         for (Villager villager : villagers) {
+-            List<ProfessionTables.Entry> pool = ProfessionTables.producedBy(villager);
+-            if (pool.isEmpty()) {
++            if (ProfessionTables.producedBy(villager).isEmpty()) {
+                 continue; // unemployed and nitwits only consume
+             }
++            JobPlanner.Plan plan = plans.get(villager);
++            List<ProfessionTables.Entry> needs = needsOf.get(villager);
+             double weight = 0.0;
+             double met = 0.0;
+-            for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
++            for (ProfessionTables.Entry need : needs) {
+                 weight += need.amount();
+                 met += need.amount() * filled.getOrDefault(need.item(), 0.0);
+             }
+-            double satisfaction = weight > 0.0 ? met / weight : 0.0;
++            double satisfaction = weight > 0.0 ? met / weight : 1.0;
+             int levelBefore = villager.getVillagerData().getLevel();
++
++            if (plan.idle()) {
++                // Resting: no output, wages or XP, and only the every-day needs were used
++                writeDiary(economy, villager, day, plan, null, 0L, needs, filled, levelBefore);
++                continue;
++            }
++
+             String made = null;
+             long wage = 0L;
+ 
+             // Even an unsupplied villager sometimes works, so a dead village can restart
+             if (random.nextDouble() < subsistence + (1.0 - subsistence) * satisfaction) {
+-                ProfessionTables.Entry pick = chooseProduct(economy, villager, pool, random);
++                ProfessionTables.Entry pick = plan.product();
+                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(pick.item());
+                 float scarcity = biome.forCategory(PriceCatalog.resolve(pick.item()).category());
+                 double yield = pick.amount() * economy.getComfortMultiplier() / scarcity;
+@@ -82,26 +108,8 @@ public final class DailyVillageEconomy {
+                 addXp(villager, randomRound(EmeraldTycoonConfig.DAILY_VILLAGER_XP.get() * satisfaction, random));
+             }
+ 
+-            writeDiary(economy, villager, day, made, wage, filled, levelBefore);
+-        }
+-    }
+-
+-    /** The villager's assigned item if it is still unlocked, otherwise a random pick like before. */
+-    private static ProfessionTables.Entry chooseProduct(
+-            VillageEconomy economy,
+-            Villager villager,
+-            List<ProfessionTables.Entry> pool,
+-            RandomSource random
+-    ) {
+-        ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
+-        if (assigned != null) {
+-            for (ProfessionTables.Entry entry : pool) {
+-                if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(assigned)) {
+-                    return entry;
+-                }
+-            }
++            writeDiary(economy, villager, day, plan, made, wage, needs, filled, levelBefore);
+         }
+-        return pool.get(random.nextInt(pool.size()));
+     }
+ 
+     /** Up to three diary lines per working villager per day. {@code made} is null when nothing was produced. */
+@@ -109,14 +117,18 @@ public final class DailyVillageEconomy {
+             VillageEconomy economy,
+             Villager villager,
+             int day,
++            JobPlanner.Plan plan,
+             String made,
+             long wage,
++            List<ProfessionTables.Entry> needs,
+             Map<Item, Double> filled,
+             int levelBefore
+     ) {
+         UUID village = economy.getVillageId();
+         UUID who = villager.getUUID();
+-        if (made != null) {
++        if (plan.idle()) {
++            VillagerLog.add(village, who, day, "Rested for the day.");
++        } else if (made != null) {
+             VillagerLog.add(village, who, day, "Made " + made + (wage > 0L ? " and earned " + wage + "f." : "."));
+         } else {
+             VillagerLog.add(village, who, day, wage > 0L
+@@ -124,7 +136,7 @@ public final class DailyVillageEconomy {
+                     : "Had a slow day with nothing to show for it.");
+         }
+         List<String> lacking = new ArrayList<>();
+-        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
++        for (ProfessionTables.Entry need : needs) {
+             if (filled.getOrDefault(need.item(), 0.0) < 1.0 && lacking.size() < 3) {
+                 lacking.add(need.item().getDescription().getString());
+             }
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/JobPlanner.java b/src/main/java/com/create/EmeraldTycoon/economy/JobPlanner.java
+new file mode 100644
+index 0000000..ce4bb6d
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/JobPlanner.java
+@@ -0,0 +1,129 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.entity.npc.Villager;
++import net.minecraft.world.item.Item;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++ * Decides what a villager is doing today and what that costs.
++ *
++ * Every villager always needs the shared "common" items (food). Only on a working day do they also use up their
++ * profession's supplies and the inputs of the product they are making. A villager set to idle, an unemployed
++ * villager and a nitwit only need the common items.
++ */
++public final class JobPlanner {
++    private JobPlanner() {}
++
++    /** Stored as a villager's job assignment to mean "rest instead of working". */
++    public static final ResourceLocation IDLE =
++            ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "idle");
++
++    /** Today's job: the product being made, or null when idle. */
++    public record Plan(@Nullable ProfessionTables.Entry product) {
++        public boolean idle() {
++            return product == null;
++        }
++    }
++
++    private static final Plan IDLE_PLAN = new Plan(null);
++
++    /** The assigned product, idle, or (for no assignment, or one that is no longer unlocked) a random pick. */
++    public static Plan plan(VillageEconomy economy, Villager villager, RandomSource random) {
++        List<ProfessionTables.Entry> pool = ProfessionTables.producedBy(villager);
++        if (pool.isEmpty()) {
++            return IDLE_PLAN;
++        }
++        ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
++        if (IDLE.equals(assigned)) {
++            return IDLE_PLAN;
++        }
++        ProfessionTables.Entry chosen = find(pool, assigned);
++        return new Plan(chosen != null ? chosen : pool.get(random.nextInt(pool.size())));
++    }
++
++    /** What the villager uses up on a day with this exact plan. */
++    public static List<ProfessionTables.Entry> needs(Villager villager, Plan plan) {
++        Map<Item, Double> sum = new LinkedHashMap<>();
++        add(sum, ProfessionTables.upkeep(villager), 1.0);
++        if (!plan.idle()) {
++            add(sum, ProfessionTables.suppliesFor(villager), 1.0);
++            add(sum, plan.product().inputs(), 1.0);
++        }
++        return toEntries(sum);
++    }
++
++    /** What the villager needs whatever they do (food). */
++    public static List<ProfessionTables.Entry> upkeepNeeds(Villager villager) {
++        Map<Item, Double> sum = new LinkedHashMap<>();
++        add(sum, ProfessionTables.upkeep(villager), 1.0);
++        return toEntries(sum);
++    }
++
++    /**
++     * What a working day is expected to cost: profession supplies plus the inputs of the assigned product, or the
++     * average over every unlocked product when it is a random pick. Empty when idle or without a job.
++     */
++    public static List<ProfessionTables.Entry> jobNeeds(VillageEconomy economy, Villager villager) {
++        List<ProfessionTables.Entry> pool = ProfessionTables.producedBy(villager);
++        if (pool.isEmpty()) {
++            return List.of();
++        }
++        ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
++        if (IDLE.equals(assigned)) {
++            return List.of();
++        }
++        Map<Item, Double> sum = new LinkedHashMap<>();
++        add(sum, ProfessionTables.suppliesFor(villager), 1.0);
++        ProfessionTables.Entry chosen = find(pool, assigned);
++        if (chosen != null) {
++            add(sum, chosen.inputs(), 1.0);
++        } else {
++            for (ProfessionTables.Entry product : pool) {
++                add(sum, product.inputs(), 1.0 / pool.size());
++            }
++        }
++        return toEntries(sum);
++    }
++
++    /** Upkeep plus expected job needs; used for the village's target stock. */
++    public static List<ProfessionTables.Entry> expectedNeeds(VillageEconomy economy, Villager villager) {
++        Map<Item, Double> sum = new LinkedHashMap<>();
++        add(sum, upkeepNeeds(villager), 1.0);
++        add(sum, jobNeeds(economy, villager), 1.0);
++        return toEntries(sum);
++    }
++
++    @Nullable
++    private static ProfessionTables.Entry find(List<ProfessionTables.Entry> pool, @Nullable ResourceLocation assigned) {
++        if (assigned == null) {
++            return null;
++        }
++        for (ProfessionTables.Entry entry : pool) {
++            if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(assigned)) {
++                return entry;
++            }
++        }
++        return null;
++    }
++
++    private static void add(Map<Item, Double> sum, List<ProfessionTables.Entry> entries, double scale) {
++        for (ProfessionTables.Entry entry : entries) {
++            sum.merge(entry.item(), entry.amount() * scale, Double::sum);
++        }
++    }
++
++    private static List<ProfessionTables.Entry> toEntries(Map<Item, Double> sum) {
++        List<ProfessionTables.Entry> out = new ArrayList<>(sum.size());
++        sum.forEach((item, amount) -> out.add(new ProfessionTables.Entry(item, 1, amount)));
++        return out;
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java b/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
+index 9114243..8477546 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/ProfessionTables.java
+@@ -24,14 +24,27 @@ import java.util.Map;
+ import java.util.Set;
+ import java.util.concurrent.ConcurrentHashMap;
+ 
+-/** What each profession consumes and produces, from config/emeraldtycoon/professions/*.json. */
++/**
++ * What villagers consume and produce, from config/emeraldtycoon/jobs/*.json.
++ *
++ * common.json  "consumes": needed every day by every villager (food).
++ * <profession>.json  "supplies": needed on days the villager is working (fuel, tools).
++ *                    "produces": the products to choose from, each with a tier, a daily amount and optional
++ *                    "inputs": the items used up each day that product is made.
++ */
+ public final class ProfessionTables {
+     private ProfessionTables() {}
+ 
+-    public record Entry(Item item, int tier, double amount) {}
+-    public record Table(List<Entry> consumes, List<Entry> produces) {}
++    /** inputs is only filled for products: what making one day of it uses up. */
++    public record Entry(Item item, int tier, double amount, List<Entry> inputs) {
++        public Entry(Item item, int tier, double amount) {
++            this(item, tier, amount, List.of());
++        }
++    }
++
++    public record Table(List<Entry> consumes, List<Entry> supplies, List<Entry> produces) {}
+ 
+-    private static final Table EMPTY = new Table(List.of(), List.of());
++    private static final Table EMPTY = new Table(List.of(), List.of(), List.of());
+     private static final String[] DEFAULTS = {
+             "common", "none", "nitwit", "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman",
+             "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith"
+@@ -41,7 +54,7 @@ public final class ProfessionTables {
+     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();   // professions with no file
+ 
+     public static synchronized void reload() {
+-        Path dir = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("professions");
++        Path dir = FMLPaths.CONFIGDIR.get().resolve(EmeraldTycoonMain.MODID).resolve("jobs");
+         Map<String, Table> loaded = new HashMap<>();
+         try {
+             Files.createDirectories(dir);
+@@ -53,7 +66,7 @@ public final class ProfessionTables {
+                     String name = file.getFileName().toString().replace(".json", "");
+                     try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                         JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
+-                        loaded.put(name, new Table(read(root, "consumes"), read(root, "produces")));
++                        loaded.put(name, new Table(read(root, "consumes"), read(root, "supplies"), read(root, "produces")));
+                     } catch (IOException | RuntimeException e) {
+                         EmeraldTycoonMain.LOGGER.error("Skipping bad profession file {}", file, e);
+                     }
+@@ -67,11 +80,14 @@ public final class ProfessionTables {
+         }
+     }
+ 
+-    /** Entries this villager has unlocked. Consumption includes the shared "common" list. */
+-    public static List<Entry> consumedBy(Villager villager) {
+-        List<Entry> out = new ArrayList<>(unlocked(tables.getOrDefault("common", EMPTY).consumes(), villager));
+-        out.addAll(unlocked(tableFor(villager).consumes(), villager));
+-        return out;
++    /** What every villager needs every day, whatever they do (the shared "common" list). */
++    public static List<Entry> upkeep(Villager villager) {
++        return unlocked(tables.getOrDefault("common", EMPTY).consumes(), villager);
++    }
++
++    /** What the villager's profession uses up on days they are working. */
++    public static List<Entry> suppliesFor(Villager villager) {
++        return unlocked(tableFor(villager).supplies(), villager);
+     }
+ 
+     public static List<Entry> producedBy(Villager villager) {
+@@ -91,7 +107,7 @@ public final class ProfessionTables {
+         if (table == null) {
+             if (WARNED.add(key)) {
+                 EmeraldTycoonMain.LOGGER.warn(
+-                        "No economy file for profession {}. Add config/{}/professions/{}.json",
++                        "No job file for profession {}. Add config/{}/jobs/{}.json",
+                         id, EmeraldTycoonMain.MODID, key);
+             }
+             return EMPTY;
+@@ -117,9 +133,11 @@ public final class ProfessionTables {
+                 EmeraldTycoonMain.LOGGER.warn("Unknown item in profession file: {}", o.get("item"));
+                 continue;
+             }
++            List<Entry> inputs = o.has("inputs") ? read(o, "inputs") : List.of();
+             out.add(new Entry(BuiltInRegistries.ITEM.get(id),
+                     o.has("tier") ? o.get("tier").getAsInt() : 1,
+-                    o.has("amount") ? Math.max(0.0, o.get("amount").getAsDouble()) : 1.0));
++                    o.has("amount") ? Math.max(0.0, o.get("amount").getAsDouble()) : 1.0,
++                    inputs));
+         }
+         return List.copyOf(out);
+     }
+@@ -128,7 +146,7 @@ public final class ProfessionTables {
+         if (Files.exists(target)) {
+             return;
+         }
+-        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_professions/" + name + ".json";
++        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_jobs/" + name + ".json";
+         try (InputStream in = ProfessionTables.class.getResourceAsStream(resource)) {
+             if (in != null) {
+                 Files.copy(in, target);
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillageNeeds.java b/src/main/java/com/create/EmeraldTycoon/economy/VillageNeeds.java
+index 0bb435b..cd937e3 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/VillageNeeds.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillageNeeds.java
+@@ -17,8 +17,10 @@ import java.util.Map;
+  * Works out what a village WANTS, as a target stock per item. Anything below its target earns a shortage
+  * premium (see MarketPricingEngine).
+  *
+- * target = (sum of daily consumption of every villager, by profession and tier)
++ * target = (sum of each villager's expected daily needs, see JobPlanner)
+  *          x stockBufferDays x biome scarcity of the item's category
++ *
++ * Idle villagers only count their food; villagers with a job also count that job's supplies and inputs.
+  */
+ public final class VillageNeeds {
+     private VillageNeeds() {}
+@@ -32,7 +34,7 @@ public final class VillageNeeds {
+         if (economy.getNeedsTick() >= 0L && now - economy.getNeedsTick() < REFRESH_TICKS) {
+             return;
+         }
+-        economy.setNeeds(compute(level, market), now);
++        economy.setNeeds(compute(level, market, economy), now);
+     }
+ 
+     public static boolean isCurrency(ItemStack stack) {
+@@ -42,23 +44,23 @@ public final class VillageNeeds {
+         return EmeraldDenomination.isDenomination(stack.getItem());
+     }
+ 
+-    /** Units of each item these villagers use up per day. */
+-    public static Map<Item, Double> dailyDemand(List<Villager> villagers) {
++    /** Units of each item these villagers are expected to use up per day, given what each one is doing. */
++    public static Map<Item, Double> dailyDemand(List<Villager> villagers, VillageEconomy economy) {
+         Map<Item, Double> demand = new HashMap<>();
+         for (Villager villager : villagers) {
+-            for (ProfessionTables.Entry entry : ProfessionTables.consumedBy(villager)) {
++            for (ProfessionTables.Entry entry : JobPlanner.expectedNeeds(economy, villager)) {
+                 demand.merge(entry.item(), entry.amount(), Double::sum);
+             }
+         }
+         return demand;
+     }
+ 
+-    private static Map<ResourceLocation, Integer> compute(ServerLevel level, BlockPos market) {
++    private static Map<ResourceLocation, Integer> compute(ServerLevel level, BlockPos market, VillageEconomy economy) {
+         MarketCategory.BiomeMultipliers biome = BiomePriceManager.resolve(level.getBiome(market));
+         int days = EmeraldTycoonConfig.STOCK_BUFFER_DAYS.get();
+         Map<ResourceLocation, Integer> targets = new HashMap<>();
+ 
+-        dailyDemand(VillagerRoster.nearby(level, market)).forEach((item, perDay) -> {
++        dailyDemand(VillagerRoster.nearby(level, market), economy).forEach((item, perDay) -> {
+             float scarcity = biome.forCategory(PriceCatalog.resolve(item).category());
+             int target = (int) Math.ceil(perDay * days * scarcity);
+             if (target > 0) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java b/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java
+index 19cdff1..0b2ea59 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/VillagerProfiler.java
+@@ -57,11 +57,16 @@ public final class VillagerProfiler {
+                         villageComfort >= 1.0f ? "comfortable" : "uneasy", villageComfort),
+                 villageComfort - 1.0f));
+ 
+-        // Supplies: how much of this villager's daily needs the village stock can cover
++        // Supplies: how much of this villager's expected daily needs (food, plus their job when working) is covered
++        boolean resting = JobPlanner.IDLE.equals(economy.getJobAssignment(villager.getUUID()))
++                && !ProfessionTables.producedBy(villager).isEmpty();
++        if (resting) {
++            thoughts.add(new Thought("Resting instead of working", 0.0f));
++        }
+         double weight = 0.0;
+         double met = 0.0;
+         List<String> missing = new ArrayList<>();
+-        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
++        for (ProfessionTables.Entry need : JobPlanner.expectedNeeds(economy, villager)) {
+             ResourceLocation id = BuiltInRegistries.ITEM.getKey(need.item());
+             double fill = Math.min(1.0, economy.getItemStock(id) / Math.max(1.0, Math.ceil(need.amount())));
+             weight += need.amount();
+@@ -73,7 +78,7 @@ public final class VillagerProfiler {
+         if (weight > 0.0) {
+             double satisfaction = met / weight;
+             if (satisfaction >= 0.999) {
+-                thoughts.add(new Thought("Has everything they need to work", 0.10f));
++                thoughts.add(new Thought(resting ? "Has enough to eat" : "Has everything they need to work", 0.10f));
+             } else if (satisfaction >= 0.5) {
+                 thoughts.add(new Thought("Short of " + String.join(", ", missing), -0.05f));
+             } else {
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+index 741e54b..d3ec4b8 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.network;
+ 
+ import com.create.EmeraldTycoon.EmeraldTycoonMain;
+ import com.create.EmeraldTycoon.economy.BiomePriceManager;
++import com.create.EmeraldTycoon.economy.JobPlanner;
+ import com.create.EmeraldTycoon.economy.MarketCategory;
+ import com.create.EmeraldTycoon.economy.PriceCatalog;
+ import com.create.EmeraldTycoon.economy.ProfessionTables;
+@@ -21,30 +22,37 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
+ import javax.annotation.Nullable;
+ import java.util.ArrayList;
+ import java.util.Comparator;
+-import java.util.LinkedHashMap;
+ import java.util.List;
+-import java.util.Map;
+ import java.util.UUID;
+ 
+ /**
+  * Server -> client: what each working villager can produce and what they are set to produce.
+  * Options include tiers the villager has not reached yet so the screen can show them locked.
+- * Each villager also carries their daily upkeep (what they consume) and how well it is covered.
++ * Each product lists the items one day of making it uses up. Each villager also carries what they consume:
++ * the every-day needs (food) and what their job adds on working days, and how well the village stock covers it.
++ * An assignment of JobPlanner.IDLE means the villager rests.
+  */
+ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketPayload {
+ 
+     public static final int MAX_VILLAGERS = 64;
+     public static final int MAX_OPTIONS = 16;
+     public static final int MAX_NEEDS = 16;
++    public static final int MAX_INPUTS = 6;
+ 
+-    /** yieldPerDay uses the same formula as the daily simulation (amount x comfort / biome scarcity). */
+-    public record JobOption(ResourceLocation item, int tier, float yieldPerDay, int stock) {}
++    public record ItemAmount(ResourceLocation item, float amount) {}
+ 
+     /**
+-     * One thing the villager uses up every day (their profession's needs plus the shared "common" needs).
+-     * fill is how much of it the village stock covers today (1.0 = fully covered).
++     * yieldPerDay uses the same formula as the daily simulation (amount x comfort / biome scarcity).
++     * inputs is what one working day of this product uses up.
+      */
+-    public record NeedInfo(ResourceLocation item, float amountPerDay, int stock, float fill) {}
++    public record JobOption(ResourceLocation item, int tier, float yieldPerDay, int stock, List<ItemAmount> inputs) {}
++
++    /**
++     * One thing the villager uses up. job is false for the every-day needs (food) and true for what their job
++     * adds on working days (averaged over the unlocked products when it is a random pick).
++     * fill is how much of it the village stock covers (1.0 = fully covered).
++     */
++    public record NeedInfo(ResourceLocation item, float amountPerDay, int stock, float fill, boolean job) {}
+ 
+     /** supply is the amount-weighted average of the needs' fill; production chance, wages and XP scale with it. */
+     public record VillagerJobs(
+@@ -74,7 +82,7 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+             }
+             int reached = villager.getVillagerData().getLevel();
+             ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
+-            ResourceLocation active = null;
++            ResourceLocation active = JobPlanner.IDLE.equals(assigned) ? JobPlanner.IDLE : null;
+             List<JobOption> options = new ArrayList<>();
+             for (ProfessionTables.Entry entry : all) {
+                 if (options.size() >= MAX_OPTIONS) {
+@@ -83,29 +91,36 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(entry.item());
+                 float scarcity = biome.forCategory(PriceCatalog.resolve(entry.item()).category());
+                 float yield = (float) (entry.amount() * economy.getComfortMultiplier() / scarcity);
+-                options.add(new JobOption(id, entry.tier(), yield, economy.getItemStock(id)));
++                List<ItemAmount> inputs = new ArrayList<>();
++                for (ProfessionTables.Entry input : entry.inputs()) {
++                    if (inputs.size() < MAX_INPUTS) {
++                        inputs.add(new ItemAmount(BuiltInRegistries.ITEM.getKey(input.item()), (float) input.amount()));
++                    }
++                }
++                options.add(new JobOption(id, entry.tier(), yield, economy.getItemStock(id), inputs));
+                 if (entry.tier() <= reached && id.equals(assigned)) {
+                     active = id;
+                 }
+             }
+             options.sort(Comparator.comparingInt(JobOption::tier));
+ 
+-            // Daily upkeep: merge duplicate items, then work out how well the village stock covers each one
+-            Map<ResourceLocation, Double> upkeep = new LinkedHashMap<>();
+-            for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
+-                upkeep.merge(BuiltInRegistries.ITEM.getKey(need.item()), need.amount(), Double::sum);
+-            }
++            // What they consume: every-day needs first, then what their job adds on working days
+             List<NeedInfo> needs = new ArrayList<>();
+             double weight = 0.0;
+             double met = 0.0;
+-            for (Map.Entry<ResourceLocation, Double> need : upkeep.entrySet()) {
+-                int stock = economy.getItemStock(need.getKey());
+-                double amount = need.getValue();
+-                double fill = Math.min(1.0, stock / Math.max(1.0, Math.ceil(amount)));
+-                weight += amount;
+-                met += amount * fill;
+-                if (needs.size() < MAX_NEEDS) {
+-                    needs.add(new NeedInfo(need.getKey(), (float) amount, stock, (float) fill));
++            for (boolean job : new boolean[] {false, true}) {
++                List<ProfessionTables.Entry> list = job
++                        ? JobPlanner.jobNeeds(economy, villager)
++                        : JobPlanner.upkeepNeeds(villager);
++                for (ProfessionTables.Entry need : list) {
++                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(need.item());
++                    int stock = economy.getItemStock(id);
++                    double fill = Math.min(1.0, stock / Math.max(1.0, Math.ceil(need.amount())));
++                    weight += need.amount();
++                    met += need.amount() * fill;
++                    if (needs.size() < MAX_NEEDS) {
++                        needs.add(new NeedInfo(id, (float) need.amount(), stock, (float) fill, job));
++                    }
+                 }
+             }
+             float supply = weight > 0.0 ? (float) (met / weight) : 1.0f;
+@@ -132,6 +147,12 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                 buf.writeVarInt(o.tier());
+                 buf.writeFloat(o.yieldPerDay());
+                 buf.writeVarInt(o.stock());
++                List<ItemAmount> inputs = o.inputs().size() > MAX_INPUTS ? o.inputs().subList(0, MAX_INPUTS) : o.inputs();
++                buf.writeVarInt(inputs.size());
++                for (ItemAmount in : inputs) {
++                    buf.writeResourceLocation(in.item());
++                    buf.writeFloat(in.amount());
++                }
+             }
+             buf.writeFloat(v.supply());
+             List<NeedInfo> needs = v.needs().size() > MAX_NEEDS ? v.needs().subList(0, MAX_NEEDS) : v.needs();
+@@ -141,6 +162,7 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                 buf.writeFloat(n.amountPerDay());
+                 buf.writeVarInt(n.stock());
+                 buf.writeFloat(n.fill());
++                buf.writeBoolean(n.job());
+             }
+         }
+     }
+@@ -154,13 +176,22 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+             int optionCount = Math.min(MAX_OPTIONS, Math.max(0, buf.readVarInt()));
+             List<JobOption> options = new ArrayList<>(optionCount);
+             for (int j = 0; j < optionCount; j++) {
+-                options.add(new JobOption(buf.readResourceLocation(), buf.readVarInt(), buf.readFloat(), buf.readVarInt()));
++                ResourceLocation item = buf.readResourceLocation();
++                int tier = buf.readVarInt();
++                float yield = buf.readFloat();
++                int stock = buf.readVarInt();
++                int inputCount = Math.min(MAX_INPUTS, Math.max(0, buf.readVarInt()));
++                List<ItemAmount> inputs = new ArrayList<>(inputCount);
++                for (int k = 0; k < inputCount; k++) {
++                    inputs.add(new ItemAmount(buf.readResourceLocation(), buf.readFloat()));
++                }
++                options.add(new JobOption(item, tier, yield, stock, inputs));
+             }
+             float supply = buf.readFloat();
+             int needCount = Math.min(MAX_NEEDS, Math.max(0, buf.readVarInt()));
+             List<NeedInfo> needs = new ArrayList<>(needCount);
+             for (int j = 0; j < needCount; j++) {
+-                needs.add(new NeedInfo(buf.readResourceLocation(), buf.readFloat(), buf.readVarInt(), buf.readFloat()));
++                needs.add(new NeedInfo(buf.readResourceLocation(), buf.readFloat(), buf.readVarInt(), buf.readFloat(), buf.readBoolean()));
+             }
+             list.add(new VillagerJobs(id, assigned, options, supply, needs));
+         }
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java b/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java
+index f665af9..f16391e 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/SetJobPayload.java
+@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.network;
+ 
+ import com.create.EmeraldTycoon.EmeraldTycoonMain;
+ import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
++import com.create.EmeraldTycoon.economy.JobPlanner;
+ import com.create.EmeraldTycoon.economy.ProfessionTables;
+ import com.create.EmeraldTycoon.economy.VillageEconomy;
+ import com.create.EmeraldTycoon.economy.VillagerRoster;
+@@ -23,7 +24,7 @@ import java.util.UUID;
+ 
+ /**
+  * Client -> server: choose what a villager produces each day.
+- * An empty item means "back to a random pick". With applyToProfession the choice is copied to every
++ * An empty item means "back to a random pick" and emeraldtycoon:idle means "rest, no job". With applyToProfession the choice is copied to every
+  * villager of the same profession in the village (each one still has to have the tier unlocked).
+  */
+ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfession) implements CustomPacketPayload {
+@@ -92,7 +93,7 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
+ 
+             int changed = 0;
+             for (Villager v : targets) {
+-                if (item != null && !isUnlocked(v, item)) {
++                if (item != null && !canDo(v, item)) {
+                     continue;
+                 }
+                 economy.setJobAssignment(v.getUUID(), item);
+@@ -101,7 +102,9 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
+ 
+             String status;
+             if (changed == 0) {
+-                status = "That item isn't unlocked yet.";
++                status = JobPlanner.IDLE.equals(item) ? "That villager has no job to pause." : "That item isn't unlocked yet.";
++            } else if (JobPlanner.IDLE.equals(item)) {
++                status = changed + (changed == 1 ? " villager" : " villagers") + " will rest and only use their daily needs.";
+             } else if (item == null) {
+                 status = "Back to a random pick for " + changed + (changed == 1 ? " villager." : " villagers.");
+             } else {
+@@ -112,7 +115,11 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
+         });
+     }
+ 
+-    private static boolean isUnlocked(Villager villager, ResourceLocation item) {
++    /** Idle needs a job to pause; anything else has to be an unlocked product. */
++    private static boolean canDo(Villager villager, ResourceLocation item) {
++        if (JobPlanner.IDLE.equals(item)) {
++            return !ProfessionTables.producedBy(villager).isEmpty();
++        }
+         for (ProfessionTables.Entry entry : ProfessionTables.producedBy(villager)) {
+             if (BuiltInRegistries.ITEM.getKey(entry.item()).equals(item)) {
+                 return true;
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/armorer.json b/src/main/resources/assets/emeraldtycoon/default_jobs/armorer.json
+new file mode 100644
+index 0000000..3b402b7
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/armorer.json
+@@ -0,0 +1,81 @@
++{
++  "supplies": [
++    {
++      "item": "minecraft:coal",
++      "tier": 1,
++      "amount": 0.5
++    }
++  ],
++  "produces": [
++    {
++      "item": "minecraft:iron_helmet",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:iron_boots",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 4
++        }
++      ]
++    },
++    {
++      "item": "minecraft:iron_chestplate",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 8
++        }
++      ]
++    },
++    {
++      "item": "minecraft:chainmail_leggings",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 7
++        }
++      ]
++    },
++    {
++      "item": "minecraft:shield",
++      "tier": 3,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:oak_planks",
++          "amount": 6
++        },
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:diamond_boots",
++      "tier": 4,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:diamond",
++          "amount": 4
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/butcher.json b/src/main/resources/assets/emeraldtycoon/default_jobs/butcher.json
+new file mode 100644
+index 0000000..d44d44a
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/butcher.json
+@@ -0,0 +1,83 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:chicken",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:porkchop",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:carrot",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cooked_chicken",
++      "tier": 2,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:chicken",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cooked_porkchop",
++      "tier": 2,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:porkchop",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cooked_beef",
++      "tier": 3,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:beef",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:sweet_berries",
++      "tier": 5,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:bone_meal",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/cartographer.json b/src/main/resources/assets/emeraldtycoon/default_jobs/cartographer.json
+new file mode 100644
+index 0000000..126e8e3
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/cartographer.json
+@@ -0,0 +1,61 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:paper",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:sugar_cane",
++          "amount": 4
++        }
++      ]
++    },
++    {
++      "item": "minecraft:map",
++      "tier": 1,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:paper",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:compass",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:item_frame",
++      "tier": 3,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:stick",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:leather",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:white_banner",
++      "tier": 4,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:white_wool",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/cleric.json b/src/main/resources/assets/emeraldtycoon/default_jobs/cleric.json
+new file mode 100644
+index 0000000..a160a23
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/cleric.json
+@@ -0,0 +1,68 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:redstone",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:rotten_flesh",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:lapis_lazuli",
++      "tier": 2,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:rotten_flesh",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:glowstone",
++      "tier": 3,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:rotten_flesh",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:ender_pearl",
++      "tier": 4,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:gold_ingot",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:rotten_flesh",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:experience_bottle",
++      "tier": 5,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:glass_bottle",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:gold_ingot",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/common.json b/src/main/resources/assets/emeraldtycoon/default_jobs/common.json
+new file mode 100644
+index 0000000..b7f97e5
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/common.json
+@@ -0,0 +1,19 @@
++{
++  "consumes": [
++    {
++      "item": "minecraft:bread",
++      "tier": 1,
++      "amount": 0.5
++    },
++    {
++      "item": "minecraft:potato",
++      "tier": 1,
++      "amount": 0.25
++    },
++    {
++      "item": "minecraft:carrot",
++      "tier": 1,
++      "amount": 0.25
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/farmer.json b/src/main/resources/assets/emeraldtycoon/default_jobs/farmer.json
+new file mode 100644
+index 0000000..cc92f18
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/farmer.json
+@@ -0,0 +1,128 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:wheat",
++      "tier": 1,
++      "amount": 8,
++      "inputs": [
++        {
++          "item": "minecraft:wheat_seeds",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:potato",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:bone_meal",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:carrot",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:bone_meal",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:bread",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 4
++        }
++      ]
++    },
++    {
++      "item": "minecraft:apple",
++      "tier": 2,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:bone_meal",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:pumpkin_pie",
++      "tier": 2,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:pumpkin",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:sugar",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:egg",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cookie",
++      "tier": 3,
++      "amount": 8,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:cocoa_beans",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cake",
++      "tier": 4,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:sugar",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:egg",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:golden_carrot",
++      "tier": 5,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:carrot",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:gold_nugget",
++          "amount": 3
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/fisherman.json b/src/main/resources/assets/emeraldtycoon/default_jobs/fisherman.json
+new file mode 100644
+index 0000000..64e34a5
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/fisherman.json
+@@ -0,0 +1,85 @@
++{
++  "supplies": [
++    {
++      "item": "minecraft:oak_boat",
++      "tier": 4,
++      "amount": 0.1
++    }
++  ],
++  "produces": [
++    {
++      "item": "minecraft:cod",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:string",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cooked_cod",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:cod",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:salmon",
++      "tier": 2,
++      "amount": 5,
++      "inputs": [
++        {
++          "item": "minecraft:string",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:cooked_salmon",
++      "tier": 2,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:salmon",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:tropical_fish",
++      "tier": 4,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:string",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:pufferfish",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:string",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/fletcher.json b/src/main/resources/assets/emeraldtycoon/default_jobs/fletcher.json
+new file mode 100644
+index 0000000..d24e553
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/fletcher.json
+@@ -0,0 +1,84 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:arrow",
++      "tier": 1,
++      "amount": 8,
++      "inputs": [
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:flint",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:feather",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:flint",
++      "tier": 2,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:gravel",
++          "amount": 3
++        }
++      ]
++    },
++    {
++      "item": "minecraft:bow",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:stick",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:string",
++          "amount": 3
++        }
++      ]
++    },
++    {
++      "item": "minecraft:crossbow",
++      "tier": 3,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:stick",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:string",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:tipped_arrow",
++      "tier": 5,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:arrow",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:glass_bottle",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/leatherworker.json b/src/main/resources/assets/emeraldtycoon/default_jobs/leatherworker.json
+new file mode 100644
+index 0000000..06b9fde
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/leatherworker.json
+@@ -0,0 +1,57 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:leather",
++      "tier": 1,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:rotten_flesh",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 0.5
++        }
++      ]
++    },
++    {
++      "item": "minecraft:leather_boots",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:leather",
++          "amount": 4
++        }
++      ]
++    },
++    {
++      "item": "minecraft:leather_chestplate",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:leather",
++          "amount": 8
++        }
++      ]
++    },
++    {
++      "item": "minecraft:saddle",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:leather",
++          "amount": 6
++        },
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/librarian.json b/src/main/resources/assets/emeraldtycoon/default_jobs/librarian.json
+new file mode 100644
+index 0000000..1401f8b
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/librarian.json
+@@ -0,0 +1,106 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:paper",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:sugar_cane",
++          "amount": 6
++        }
++      ]
++    },
++    {
++      "item": "minecraft:book",
++      "tier": 1,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:paper",
++          "amount": 6
++        },
++        {
++          "item": "minecraft:leather",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:bookshelf",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:oak_planks",
++          "amount": 6
++        },
++        {
++          "item": "minecraft:book",
++          "amount": 3
++        }
++      ]
++    },
++    {
++      "item": "minecraft:lantern",
++      "tier": 2,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:iron_nugget",
++          "amount": 8
++        },
++        {
++          "item": "minecraft:torch",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:glass",
++      "tier": 3,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:sand",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:compass",
++      "tier": 4,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:redstone",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:name_tag",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:paper",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:string",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/mason.json b/src/main/resources/assets/emeraldtycoon/default_jobs/mason.json
+new file mode 100644
+index 0000000..d217443
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/mason.json
+@@ -0,0 +1,89 @@
++{
++  "supplies": [],
++  "produces": [
++    {
++      "item": "minecraft:cobblestone",
++      "tier": 1,
++      "amount": 12,
++      "inputs": []
++    },
++    {
++      "item": "minecraft:stone",
++      "tier": 1,
++      "amount": 8,
++      "inputs": [
++        {
++          "item": "minecraft:cobblestone",
++          "amount": 8
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:brick",
++      "tier": 1,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:clay_ball",
++          "amount": 6
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:chiseled_stone_bricks",
++      "tier": 2,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:stone",
++          "amount": 4
++        }
++      ]
++    },
++    {
++      "item": "minecraft:polished_andesite",
++      "tier": 3,
++      "amount": 6,
++      "inputs": [
++        {
++          "item": "minecraft:andesite",
++          "amount": 6
++        }
++      ]
++    },
++    {
++      "item": "minecraft:terracotta",
++      "tier": 4,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:clay_ball",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:coal",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:quartz_block",
++      "tier": 5,
++      "amount": 2,
++      "inputs": [
++        {
++          "item": "minecraft:quartz",
++          "amount": 8
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/nitwit.json b/src/main/resources/assets/emeraldtycoon/default_jobs/nitwit.json
+new file mode 100644
+index 0000000..041112c
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/nitwit.json
+@@ -0,0 +1,4 @@
++{
++  "supplies": [],
++  "produces": []
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/none.json b/src/main/resources/assets/emeraldtycoon/default_jobs/none.json
+new file mode 100644
+index 0000000..041112c
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/none.json
+@@ -0,0 +1,4 @@
++{
++  "supplies": [],
++  "produces": []
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/shepherd.json b/src/main/resources/assets/emeraldtycoon/default_jobs/shepherd.json
+new file mode 100644
+index 0000000..90fd7ff
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/shepherd.json
+@@ -0,0 +1,74 @@
++{
++  "supplies": [
++    {
++      "item": "minecraft:shears",
++      "tier": 1,
++      "amount": 0.05
++    }
++  ],
++  "produces": [
++    {
++      "item": "minecraft:white_wool",
++      "tier": 1,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:mutton",
++      "tier": 1,
++      "amount": 3,
++      "inputs": [
++        {
++          "item": "minecraft:wheat",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:white_carpet",
++      "tier": 3,
++      "amount": 4,
++      "inputs": [
++        {
++          "item": "minecraft:white_wool",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:white_bed",
++      "tier": 3,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:white_wool",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:oak_planks",
++          "amount": 3
++        }
++      ]
++    },
++    {
++      "item": "minecraft:painting",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:stick",
++          "amount": 8
++        },
++        {
++          "item": "minecraft:white_wool",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/toolsmith.json b/src/main/resources/assets/emeraldtycoon/default_jobs/toolsmith.json
+new file mode 100644
+index 0000000..a33790f
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/toolsmith.json
+@@ -0,0 +1,86 @@
++{
++  "supplies": [
++    {
++      "item": "minecraft:coal",
++      "tier": 1,
++      "amount": 0.5
++    }
++  ],
++  "produces": [
++    {
++      "item": "minecraft:stone_pickaxe",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:cobblestone",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:stone_axe",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:cobblestone",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:iron_pickaxe",
++      "tier": 3,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:iron_shovel",
++      "tier": 3,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 1
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:diamond_pickaxe",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:diamond",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    }
++  ]
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/default_jobs/weaponsmith.json b/src/main/resources/assets/emeraldtycoon/default_jobs/weaponsmith.json
+new file mode 100644
+index 0000000..e2e2db2
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/default_jobs/weaponsmith.json
+@@ -0,0 +1,71 @@
++{
++  "supplies": [
++    {
++      "item": "minecraft:coal",
++      "tier": 1,
++      "amount": 0.5
++    }
++  ],
++  "produces": [
++    {
++      "item": "minecraft:iron_axe",
++      "tier": 1,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 3
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 2
++        }
++      ]
++    },
++    {
++      "item": "minecraft:iron_sword",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:bell",
++      "tier": 2,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:gold_ingot",
++          "amount": 4
++        },
++        {
++          "item": "minecraft:iron_ingot",
++          "amount": 1
++        }
++      ]
++    },
++    {
++      "item": "minecraft:diamond_sword",
++      "tier": 5,
++      "amount": 1,
++      "inputs": [
++        {
++          "item": "minecraft:diamond",
++          "amount": 2
++        },
++        {
++          "item": "minecraft:stick",
++          "amount": 1
++        }
++      ]
++    }
++  ]
++}

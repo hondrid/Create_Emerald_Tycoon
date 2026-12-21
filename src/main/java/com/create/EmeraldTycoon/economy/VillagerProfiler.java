@@ -57,11 +57,16 @@ public final class VillagerProfiler {
                         villageComfort >= 1.0f ? "comfortable" : "uneasy", villageComfort),
                 villageComfort - 1.0f));
 
-        // Supplies: how much of this villager's daily needs the village stock can cover
+        // Supplies: how much of this villager's expected daily needs (food, plus their job when working) is covered
+        boolean resting = JobPlanner.IDLE.equals(economy.getJobAssignment(villager.getUUID()))
+                && !ProfessionTables.producedBy(villager).isEmpty();
+        if (resting) {
+            thoughts.add(new Thought("Resting instead of working", 0.0f));
+        }
         double weight = 0.0;
         double met = 0.0;
         List<String> missing = new ArrayList<>();
-        for (ProfessionTables.Entry need : ProfessionTables.consumedBy(villager)) {
+        for (ProfessionTables.Entry need : JobPlanner.expectedNeeds(economy, villager)) {
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(need.item());
             double fill = Math.min(1.0, economy.getItemStock(id) / Math.max(1.0, Math.ceil(need.amount())));
             weight += need.amount();
@@ -73,7 +78,7 @@ public final class VillagerProfiler {
         if (weight > 0.0) {
             double satisfaction = met / weight;
             if (satisfaction >= 0.999) {
-                thoughts.add(new Thought("Has everything they need to work", 0.10f));
+                thoughts.add(new Thought(resting ? "Has enough to eat" : "Has everything they need to work", 0.10f));
             } else if (satisfaction >= 0.5) {
                 thoughts.add(new Thought("Short of " + String.join(", ", missing), -0.05f));
             } else {

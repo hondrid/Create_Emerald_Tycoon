@@ -1,8 +1,10 @@
 package com.create.EmeraldTycoon.client.screen;
 
+import com.create.EmeraldTycoon.economy.JobPlanner;
 import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
 import com.create.EmeraldTycoon.network.JobsPayload;
+import com.create.EmeraldTycoon.network.JobsPayload.ItemAmount;
 import com.create.EmeraldTycoon.network.JobsPayload.JobOption;
 import com.create.EmeraldTycoon.network.JobsPayload.NeedInfo;
 import com.create.EmeraldTycoon.network.SetJobPayload;
@@ -26,15 +28,19 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Jobs tab: pick what each working villager produces every day, from the profession's list.
- * Tiers the villager has not reached are shown locked. Shift-click applies the choice to every
- * villager of the same profession in the village. Below the products it lists what the villager
- * uses up each day and whether the village stock covers it.
+ * Jobs tab: choose what each working villager does every day: make one of their profession's products,
+ * pick at random, or rest. Tiers the villager has not reached are shown locked. Shift-click applies the
+ * choice to every villager of the same profession in the village.
+ *
+ * Each product lists the items one day of making it uses up. Below the products the selected villager's
+ * needs are split into what they use every day (food) and what the job adds on working days.
  */
 final class JobsPanel {
     private static final int HEADER_H = 40;
-    private static final int ROW_H = 20;
-    private static final int NEEDS_HEAD_H = 12;
+    private static final int TOP_H = 28;        // random / idle / product rows
+    private static final int NEED_H = 20;
+    private static final int SUPPLY_HEAD_H = 12;
+    private static final int SUB_HEAD_H = 11;
 
     private final Font font;
     private final ManagementMenu menu;
@@ -60,13 +66,41 @@ final class JobsPanel {
         return stacks.computeIfAbsent(id, key -> new ItemStack(BuiltInRegistries.ITEM.get(key)));
     }
 
-    /** Total height of the scrolling area: product rows, then the needs header and rows. */
+    private String nameOf(ResourceLocation id) {
+        return stackOf(id).getHoverName().getString();
+    }
+
+    private static int subHeaders(JobsPayload.VillagerJobs jobs) {
+        boolean daily = false;
+        boolean job = false;
+        for (NeedInfo need : jobs.needs()) {
+            if (need.job()) {
+                job = true;
+            } else {
+                daily = true;
+            }
+        }
+        return (daily ? 1 : 0) + (job ? 1 : 0);
+    }
+
+    /** Height of the scrolling area: random, idle and product rows, then the needs section. */
     private static int contentHeight(JobsPayload.VillagerJobs jobs) {
-        int height = (jobs.options().size() + 1) * ROW_H;
+        int height = (jobs.options().size() + 2) * TOP_H;
         if (!jobs.needs().isEmpty()) {
-            height += NEEDS_HEAD_H + jobs.needs().size() * ROW_H;
+            height += SUPPLY_HEAD_H + subHeaders(jobs) * SUB_HEAD_H + jobs.needs().size() * NEED_H;
         }
         return height + 2;
+    }
+
+    private String inputsText(JobOption option) {
+        if (option.inputs().isEmpty()) {
+            return "Uses: nothing extra";
+        }
+        List<String> parts = new ArrayList<>();
+        for (ItemAmount in : option.inputs()) {
+            parts.add(formatAmount(in.amount()) + " " + nameOf(in.item()));
+        }
+        return "Uses: " + String.join(", ", parts);
     }
 
     void render(GuiGraphics g, int x, int y, int w, int h, int mouseX, int mouseY) {
@@ -96,73 +130,97 @@ final class JobsPanel {
             shownFor = sel.id();
             scroll = 0.0;
         }
+        boolean idle = JobPlanner.IDLE.equals(jobs.assigned());
 
         g.drawString(font, PanelText.fit(font, sel.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
         String sub = PanelText.professionLabel(sel.professionId()) + "  Lv " + sel.level();
         g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
-        String current = jobs.assigned() == null ? "Making: random pick" : "Making: " + nameOf(jobs.assigned());
+        String current = idle ? "Doing: resting (no job)"
+                : jobs.assigned() == null ? "Making: random pick"
+                : "Making: " + nameOf(jobs.assigned());
         g.drawString(font, PanelText.fit(font, current, dw - 8), dx + 4, y + 24,
                 jobs.assigned() == null ? PanelText.MUTED : PanelText.ACCENT, false);
 
         int top = y + HEADER_H;
         int bottom = y + h - 1;
-        int rows = jobs.options().size() + 1;
+        int rows = jobs.options().size() + 2;
         scroll = Mth.clamp(scroll, 0.0, Math.max(0, contentHeight(jobs) - (h - HEADER_H)));
 
         g.enableScissor(dx + 1, top, dx + dw - 1, bottom);
         int oy = top + 1 - (int) scroll;
         for (int i = 0; i < rows; i++) {
             boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
-                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + ROW_H - 2, bottom);
-            JobOption option = i == 0 ? null : jobs.options().get(i - 1);
+                    && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + TOP_H - 2, bottom);
+            JobOption option = i < 2 ? null : jobs.options().get(i - 2);
             boolean locked = option != null && option.tier() > sel.level();
-            boolean chosen = option == null ? jobs.assigned() == null : option.item().equals(jobs.assigned());
+            boolean chosen = i == 0 ? jobs.assigned() == null
+                    : i == 1 ? idle
+                    : option.item().equals(jobs.assigned());
 
             int bg = chosen ? 0x663CCB7F
                     : locked ? 0x22FFFFFF
                     : rowHover ? 0x553CCB7F : 0x333CCB7F;
-            g.fill(dx + 2, oy, dx + dw - 2, oy + ROW_H - 2, bg);
+            g.fill(dx + 2, oy, dx + dw - 2, oy + TOP_H - 2, bg);
 
-            if (option == null) {
-                g.drawString(font, "Random pick each day", dx + 6, oy + 2, chosen ? PanelText.ACCENT : PanelText.TEXT, false);
-                g.drawString(font, PanelText.fit(font, "Any item they have unlocked", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
+            int textColor = chosen ? PanelText.ACCENT : PanelText.TEXT;
+            if (i == 0) {
+                g.drawString(font, "Random pick each day", dx + 6, oy + 2, textColor, false);
+                g.drawString(font, PanelText.fit(font, "Any product they have unlocked", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
+                g.drawString(font, PanelText.fit(font, "Needs: average of those products", dw - 14), dx + 6, oy + 18, PanelText.MUTED, false);
+            } else if (i == 1) {
+                g.drawString(font, "Idle (no job)", dx + 6, oy + 2, textColor, false);
+                g.drawString(font, PanelText.fit(font, "No output, wages or XP", dw - 14), dx + 6, oy + 10, PanelText.MUTED, false);
+                g.drawString(font, PanelText.fit(font, "Only needs their every-day items", dw - 14), dx + 6, oy + 18, PanelText.MUTED, false);
             } else {
                 ItemStack stack = stackOf(option.item());
-                g.renderItem(stack, dx + 4, oy + 1);
+                g.renderItem(stack, dx + 4, oy + 5);
                 int tx = dx + 24;
                 int textW = dw - 30;
                 g.drawString(font, PanelText.fit(font, nameOf(option.item()), textW), tx, oy + 2,
-                        locked ? PanelText.MUTED : chosen ? PanelText.ACCENT : PanelText.TEXT, false);
+                        locked ? PanelText.MUTED : textColor, false);
                 String detail = locked
                         ? "Unlocks at level " + option.tier()
                         : String.format(Locale.ROOT, "Tier %d  %.1f/day  stock %d", option.tier(), option.yieldPerDay(), option.stock());
                 g.drawString(font, PanelText.fit(font, detail, textW), tx, oy + 10,
                         locked ? PanelText.WARN : PanelText.MUTED, false);
+                g.drawString(font, PanelText.fit(font, inputsText(option), textW), tx, oy + 18,
+                        locked ? PanelText.MUTED : PanelText.WARN, false);
                 if (mouseX >= dx + 4 && mouseX < dx + 20
-                        && mouseY >= Math.max(oy + 1, top) && mouseY < Math.min(oy + 17, bottom)) {
+                        && mouseY >= Math.max(oy + 5, top) && mouseY < Math.min(oy + 21, bottom)) {
                     hoverStack = stack;
                 }
             }
 
             if (rowHover && hoverStack.isEmpty()) {
-                hoverTip = tooltipFor(option, locked, sel);
+                hoverTip = tooltipFor(i, option, locked, sel);
             }
-            oy += ROW_H;
+            oy += TOP_H;
         }
 
-        // What this villager uses up every day, and whether the village stock covers it
+        // What this villager uses up, and whether the village stock covers it
         if (!jobs.needs().isEmpty()) {
             int pct = Math.round(jobs.supply() * 100.0f);
             int supplyColor = jobs.supply() >= 0.999f ? PanelText.ACCENT : jobs.supply() >= 0.5f ? PanelText.WARN : PanelText.BAD;
-            g.drawString(font, PanelText.fit(font, "Needs each day  (supplied " + pct + "%)", dw - 12),
-                    dx + 6, oy + 2, supplyColor, false);
-            oy += NEEDS_HEAD_H;
+            String pctText = "supplied " + pct + "%";
+            String label = idle ? "Needs (resting)"
+                    : jobs.assigned() == null ? "Needs (random pick)"
+                    : "Needs (making " + nameOf(jobs.assigned()) + ")";
+            int labelW = dw - 14 - font.width(pctText);
+            g.drawString(font, PanelText.fit(font, label, labelW), dx + 6, oy + 2, PanelText.TEXT, false);
+            g.drawString(font, pctText, dx + dw - 6 - font.width(pctText), oy + 2, supplyColor, false);
+            oy += SUPPLY_HEAD_H;
 
+            Boolean lastKind = null;
             for (NeedInfo need : jobs.needs()) {
+                if (lastKind == null || lastKind != need.job()) {
+                    lastKind = need.job();
+                    g.drawString(font, need.job() ? "While working" : "Every day", dx + 6, oy + 1, PanelText.MUTED, false);
+                    oy += SUB_HEAD_H;
+                }
                 boolean rowHover = mouseX >= dx + 1 && mouseX < dx + dw - 1
-                        && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + ROW_H - 2, bottom);
+                        && mouseY >= Math.max(oy, top) && mouseY < Math.min(oy + NEED_H - 2, bottom);
                 boolean lacking = need.fill() < 0.999f;
-                g.fill(dx + 2, oy, dx + dw - 2, oy + ROW_H - 2, lacking ? 0x33E5584F : 0x22FFFFFF);
+                g.fill(dx + 2, oy, dx + dw - 2, oy + NEED_H - 2, lacking ? 0x33E5584F : 0x22FFFFFF);
 
                 ItemStack stack = stackOf(need.item());
                 g.renderItem(stack, dx + 4, oy + 1);
@@ -179,16 +237,16 @@ final class JobsPanel {
                     hoverStack = stack;
                 }
                 if (rowHover && hoverStack.isEmpty()) {
-                    hoverTip = needTooltip(sel);
+                    hoverTip = needTooltip(need, sel);
                 }
-                oy += ROW_H;
+                oy += NEED_H;
             }
         }
         g.disableScissor();
 
-        if (contentHeight(jobs) > h - HEADER_H) {
+        int total = contentHeight(jobs);
+        if (total > h - HEADER_H) {
             int viewH = h - HEADER_H - 1;
-            int total = contentHeight(jobs);
             int trackX = dx + dw - 3;
             g.fill(trackX, top, trackX + 2, top + viewH, 0xFF14181D);
             int thumbH = Math.max(8, Math.round(viewH * (viewH / (float) total)));
@@ -209,24 +267,34 @@ final class JobsPanel {
         return text;
     }
 
-    private List<Component> tooltipFor(@Nullable JobOption option, boolean locked, VillagerInfo sel) {
+    private List<Component> tooltipFor(int row, @Nullable JobOption option, boolean locked, VillagerInfo sel) {
         List<Component> tip = new ArrayList<>();
-        if (locked) {
+        if (option != null && locked) {
             tip.add(Component.literal("Locked").withStyle(ChatFormatting.RED));
             tip.add(Component.literal("Unlocks when " + sel.name() + " reaches level " + option.tier() + ".")
                     .withStyle(ChatFormatting.GRAY));
-            return tip;
+        } else {
+            tip.add(Component.literal(row == 0 ? "Click: pick a random product each day"
+                    : row == 1 ? "Click: rest, no job"
+                    : "Click: make this every day").withStyle(ChatFormatting.GREEN));
+            tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
+                    + " in the village").withStyle(ChatFormatting.GRAY));
         }
-        tip.add(Component.literal(option == null ? "Click: go back to a random pick" : "Click: make this every day")
-                .withStyle(ChatFormatting.GREEN));
-        tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
-                + " in the village").withStyle(ChatFormatting.GRAY));
+        if (option != null) {
+            tip.add(Component.literal(option.inputs().isEmpty() ? "Uses nothing extra to make" : "Uses each day it is made:")
+                    .withStyle(ChatFormatting.YELLOW));
+            for (ItemAmount in : option.inputs()) {
+                tip.add(Component.literal("  " + formatAmount(in.amount()) + " x " + nameOf(in.item()))
+                        .withStyle(ChatFormatting.GRAY));
+            }
+        }
         return tip;
     }
 
-    private List<Component> needTooltip(VillagerInfo sel) {
+    private List<Component> needTooltip(NeedInfo need, VillagerInfo sel) {
         List<Component> tip = new ArrayList<>();
-        tip.add(Component.literal("Used up every day by " + sel.name()).withStyle(ChatFormatting.YELLOW));
+        tip.add(Component.literal(need.job() ? "Used up on days " + sel.name() + " is working"
+                : "Used up every day by " + sel.name()).withStyle(ChatFormatting.YELLOW));
         tip.add(Component.literal("Taken from the village stock, which every villager shares.")
                 .withStyle(ChatFormatting.GRAY));
         tip.add(Component.literal("The less of this is covered, the less often they work,")
@@ -242,10 +310,6 @@ final class JobsPanel {
         } else if (hoverTip != null) {
             g.renderComponentTooltip(font, hoverTip, mouseX, mouseY);
         }
-    }
-
-    private String nameOf(ResourceLocation id) {
-        return stackOf(id).getHoverName().getString();
     }
 
     boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -266,14 +330,16 @@ final class JobsPanel {
         if (jobs == null) {
             return true;
         }
-        // Only the product rows at the top are clickable; the needs section below is read-only
-        int idx = (int) ((mouseY - top - 1 + scroll) / ROW_H);
-        if (idx < 0 || idx > jobs.options().size()) {
+        // Only the rows at the top are clickable; the needs section below is read-only
+        int idx = (int) ((mouseY - top - 1 + scroll) / TOP_H);
+        if (idx < 0 || idx > jobs.options().size() + 1) {
             return true;
         }
         String item = "";
-        if (idx > 0) {
-            JobOption option = jobs.options().get(idx - 1);
+        if (idx == 1) {
+            item = JobPlanner.IDLE.toString();
+        } else if (idx > 1) {
+            JobOption option = jobs.options().get(idx - 2);
             if (option.tier() > sel.level()) {
                 return true;   // still locked
             }
@@ -293,7 +359,7 @@ final class JobsPanel {
             JobsPayload.VillagerJobs jobs = menu.getJobs().get(sel.id());
             int content = jobs != null ? contentHeight(jobs) : 0;
             double max = Math.max(0, content - (ph - HEADER_H));
-            scroll = Mth.clamp(scroll - scrollY * ROW_H, 0.0, max);
+            scroll = Mth.clamp(scroll - scrollY * TOP_H, 0.0, max);
             return true;
         }
         return false;

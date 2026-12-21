@@ -17,8 +17,10 @@ import java.util.Map;
  * Works out what a village WANTS, as a target stock per item. Anything below its target earns a shortage
  * premium (see MarketPricingEngine).
  *
- * target = (sum of daily consumption of every villager, by profession and tier)
+ * target = (sum of each villager's expected daily needs, see JobPlanner)
  *          x stockBufferDays x biome scarcity of the item's category
+ *
+ * Idle villagers only count their food; villagers with a job also count that job's supplies and inputs.
  */
 public final class VillageNeeds {
     private VillageNeeds() {}
@@ -32,7 +34,7 @@ public final class VillageNeeds {
         if (economy.getNeedsTick() >= 0L && now - economy.getNeedsTick() < REFRESH_TICKS) {
             return;
         }
-        economy.setNeeds(compute(level, market), now);
+        economy.setNeeds(compute(level, market, economy), now);
     }
 
     public static boolean isCurrency(ItemStack stack) {
@@ -42,23 +44,23 @@ public final class VillageNeeds {
         return EmeraldDenomination.isDenomination(stack.getItem());
     }
 
-    /** Units of each item these villagers use up per day. */
-    public static Map<Item, Double> dailyDemand(List<Villager> villagers) {
+    /** Units of each item these villagers are expected to use up per day, given what each one is doing. */
+    public static Map<Item, Double> dailyDemand(List<Villager> villagers, VillageEconomy economy) {
         Map<Item, Double> demand = new HashMap<>();
         for (Villager villager : villagers) {
-            for (ProfessionTables.Entry entry : ProfessionTables.consumedBy(villager)) {
+            for (ProfessionTables.Entry entry : JobPlanner.expectedNeeds(economy, villager)) {
                 demand.merge(entry.item(), entry.amount(), Double::sum);
             }
         }
         return demand;
     }
 
-    private static Map<ResourceLocation, Integer> compute(ServerLevel level, BlockPos market) {
+    private static Map<ResourceLocation, Integer> compute(ServerLevel level, BlockPos market, VillageEconomy economy) {
         MarketCategory.BiomeMultipliers biome = BiomePriceManager.resolve(level.getBiome(market));
         int days = EmeraldTycoonConfig.STOCK_BUFFER_DAYS.get();
         Map<ResourceLocation, Integer> targets = new HashMap<>();
 
-        dailyDemand(VillagerRoster.nearby(level, market)).forEach((item, perDay) -> {
+        dailyDemand(VillagerRoster.nearby(level, market), economy).forEach((item, perDay) -> {
             float scarcity = biome.forCategory(PriceCatalog.resolve(item).category());
             int target = (int) Math.ceil(perDay * days * scarcity);
             if (target > 0) {

@@ -5,6 +5,8 @@ import com.create.EmeraldTycoon.economy.VillagerProfiler;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.network.JobsPayload;
 import com.create.EmeraldTycoon.network.ManagementSyncPayload;
+import com.create.EmeraldTycoon.network.RequestQuotePayload;
+import com.create.EmeraldTycoon.network.RequestsPayload;
 import com.create.EmeraldTycoon.network.VillagerListPayload;
 import com.create.EmeraldTycoon.network.VillagerProfilePayload;
 import com.create.EmeraldTycoon.registry.ModBlocks;
@@ -29,12 +31,13 @@ import java.util.UUID;
 
 /**
  * Menu of the Village Management Block. It has no item slots; everything is data pushed by the server.
- * Tabs: Chronicle (villager diary and comfort), Trades (moved here from the General Market) and Jobs.
+ * Tabs: Chronicle (villager diary and comfort), Trades (moved here from the General Market), Jobs and Requests.
  */
 public class ManagementMenu extends AbstractContainerMenu {
     public static final int TAB_LOG = 0;
     public static final int TAB_TRADES = 1;
     public static final int TAB_JOBS = 2;
+    public static final int TAB_REQUESTS = 3;
 
     private final BlockPos blockPos;     // the Management Block
     private final BlockPos marketPos;    // the General Market it is linked to
@@ -55,6 +58,10 @@ public class ManagementMenu extends AbstractContainerMenu {
     private Map<UUID, JobsPayload.VillagerJobs> jobs = Map.of();
     @Nullable
     private VillagerProfiler.Profile profile;
+    @Nullable
+    private RequestsPayload requests;
+    @Nullable
+    private RequestQuotePayload quote;
 
     public ManagementMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
         this(containerId, playerInventory, buf.readBlockPos(), buf.readBlockPos());
@@ -79,6 +86,9 @@ public class ManagementMenu extends AbstractContainerMenu {
         PacketDistributor.sendToPlayer(player, new VillagerListPayload(marketPos, VillagerRoster.build(level, marketPos)));
         if (activeTab == TAB_JOBS) {
             PacketDistributor.sendToPlayer(player, JobsPayload.build(level, marketPos, economy));
+        }
+        if (activeTab == TAB_REQUESTS) {
+            PacketDistributor.sendToPlayer(player, RequestsPayload.build(player, level, economy));
         }
     }
 
@@ -122,8 +132,16 @@ public class ManagementMenu extends AbstractContainerMenu {
         this.profile = profile;
     }
 
+    public void setRequests(@Nullable RequestsPayload requests) {
+        this.requests = requests;
+    }
+
+    public void setQuote(@Nullable RequestQuotePayload quote) {
+        this.quote = quote;
+    }
+
     public void setActiveTab(int tab) {
-        this.activeTab = Mth.clamp(tab, TAB_LOG, TAB_JOBS);
+        this.activeTab = Mth.clamp(tab, TAB_LOG, TAB_REQUESTS);
     }
 
     // ------------------------------------------------------------------ getters
@@ -187,6 +205,16 @@ public class ManagementMenu extends AbstractContainerMenu {
     @Nullable
     public VillagerProfiler.Profile getProfile() {
         return profile;
+    }
+
+    @Nullable
+    public RequestsPayload getRequests() {
+        return requests;
+    }
+
+    @Nullable
+    public RequestQuotePayload getQuote() {
+        return quote;
     }
 
     // ------------------------------------------------------------------ menu plumbing

@@ -249,6 +249,25 @@ public final class EconomyDatabase implements AutoCloseable {
                 );
             """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_jobs_village ON villager_jobs(village_id);");
+
+            // Player crafting requests. Oldest first is rowid order.
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS villager_requests (
+                    id             TEXT PRIMARY KEY,
+                    village_id     TEXT NOT NULL,
+                    villager_uuid  TEXT NOT NULL,
+                    owner_uuid     TEXT NOT NULL,
+                    owner_name     TEXT NOT NULL,
+                    result_item    TEXT NOT NULL,
+                    result_count   INTEGER NOT NULL,
+                    crafts_total   INTEGER NOT NULL,
+                    crafts_done    INTEGER NOT NULL DEFAULT 0,
+                    fee_paid       INTEGER NOT NULL DEFAULT 0,
+                    created_day    INTEGER NOT NULL DEFAULT 0
+                );
+            """);
+            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_village ON villager_requests(village_id);");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_villager ON villager_requests(villager_uuid);");
         }
 
         migrateVillageStateColumnsIfNeeded();
@@ -332,6 +351,10 @@ public final class EconomyDatabase implements AutoCloseable {
             try (PreparedStatement psJobs = conn.prepareStatement("DELETE FROM villager_jobs WHERE village_id = ?;")) {
                 psJobs.setString(1, villageId.toString());
                 psJobs.executeUpdate();
+            }
+            try (PreparedStatement psRequests = conn.prepareStatement("DELETE FROM villager_requests WHERE village_id = ?;")) {
+                psRequests.setString(1, villageId.toString());
+                psRequests.executeUpdate();
             }
             int removed;
             try (PreparedStatement psState = conn.prepareStatement(deleteStateSql)) {
@@ -668,6 +691,105 @@ public final class EconomyDatabase implements AutoCloseable {
             ps.setString(3, itemId.toString());
             ps.executeUpdate();
         }
+    }
+
+    // ------------------------------------------------------------------ crafting requests
+
+    public synchronized void insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest r) throws SQLException {
+        String sql = """
+                INSERT INTO villager_requests
+                    (id, village_id, villager_uuid, owner_uuid, owner_name, result_item, result_count,
+                     crafts_total, crafts_done, fee_paid, created_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, r.id().toString());
+            ps.setString(2, r.villageId().toString());
+            ps.setString(3, r.villagerId().toString());
+            ps.setString(4, r.ownerId().toString());
+            ps.setString(5, r.ownerName());
+            ps.setString(6, r.item().toString());
+            ps.setInt(7, r.resultCount());
+            ps.setInt(8, r.total());
+            ps.setInt(9, r.done());
+            ps.setLong(10, r.feePaid());
+            ps.setInt(11, r.createdDay());
+            ps.executeUpdate();
+        }
+    }
+
+    /** Oldest first. */
+    public synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> loadRequests(UUID villageId) throws SQLException {
+        List<com.create.EmeraldTycoon.economy.CraftingRequest> out = new ArrayList<>();
+        String sql = "SELECT * FROM villager_requests WHERE village_id = ? ORDER BY rowid ASC;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villageId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    com.create.EmeraldTycoon.economy.CraftingRequest request = readRequest(rs);
+                    if (request != null) {
+                        out.add(request);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Nullable
+    public synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) throws SQLException {
+        String sql = "SELECT * FROM villager_requests WHERE id = ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, requestId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? readRequest(rs) : null;
+            }
+        }
+    }
+
+    public synchronized int countRequestsForVillager(UUID villagerId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM villager_requests WHERE villager_uuid = ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villagerId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    public synchronized void setRequestDone(UUID requestId, int done) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE villager_requests SET crafts_done = ? WHERE id = ?;")) {
+            ps.setInt(1, done);
+            ps.setString(2, requestId.toString());
+            ps.executeUpdate();
+        }
+    }
+
+    public synchronized void deleteRequest(UUID requestId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_requests WHERE id = ?;")) {
+            ps.setString(1, requestId.toString());
+            ps.executeUpdate();
+        }
+    }
+
+    @Nullable
+    private static com.create.EmeraldTycoon.economy.CraftingRequest readRequest(ResultSet rs) throws SQLException {
+        ResourceLocation item = ResourceLocation.tryParse(rs.getString("result_item"));
+        if (item == null) {
+            return null;
+        }
+        return new com.create.EmeraldTycoon.economy.CraftingRequest(
+                UUID.fromString(rs.getString("id")),
+                UUID.fromString(rs.getString("village_id")),
+                UUID.fromString(rs.getString("villager_uuid")),
+                UUID.fromString(rs.getString("owner_uuid")),
+                rs.getString("owner_name"),
+                item,
+                rs.getInt("result_count"),
+                rs.getInt("crafts_total"),
+                rs.getInt("crafts_done"),
+                rs.getLong("fee_paid"),
+                rs.getInt("created_day"));
     }
 
     public synchronized Map<ResourceLocation, Integer> loadItems(UUID villageId) throws SQLException {

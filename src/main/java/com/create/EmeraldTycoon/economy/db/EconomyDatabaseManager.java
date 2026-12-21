@@ -179,6 +179,88 @@ public final class EconomyDatabaseManager {
         }
     }
     
+    // ------------------------------------------------------------------ crafting requests
+
+    /** Returns false when the request could not be stored (nothing should be charged then). */
+    public static synchronized boolean insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest request) {
+        EconomyDatabase db = instance;
+        if (db == null) {
+            return false;
+        }
+        try {
+            db.insertRequest(request);
+            return true;
+        } catch (SQLException e) {
+            LOGGER.error("Failed saving crafting request {}", request.id(), e);
+            return false;
+        }
+    }
+
+    /** Oldest first. */
+    public static synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> getRequests(UUID villageId) {
+        EconomyDatabase db = instance;
+        if (db == null || villageId == null) {
+            return List.of();
+        }
+        try {
+            return db.loadRequests(villageId);
+        } catch (SQLException e) {
+            LOGGER.error("Failed reading crafting requests for village {}", villageId, e);
+            return List.of();
+        }
+    }
+
+    @Nullable
+    public static synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) {
+        EconomyDatabase db = instance;
+        if (db == null || requestId == null) {
+            return null;
+        }
+        try {
+            return db.findRequest(requestId);
+        } catch (SQLException e) {
+            LOGGER.error("Failed reading crafting request {}", requestId, e);
+            return null;
+        }
+    }
+
+    public static synchronized int countRequestsForVillager(UUID villagerId) {
+        EconomyDatabase db = instance;
+        if (db == null || villagerId == null) {
+            return 0;
+        }
+        try {
+            return db.countRequestsForVillager(villagerId);
+        } catch (SQLException e) {
+            LOGGER.error("Failed counting crafting requests for villager {}", villagerId, e);
+            return 0;
+        }
+    }
+
+    public static synchronized void setRequestDone(UUID requestId, int done) {
+        EconomyDatabase db = instance;
+        if (db == null) {
+            return;
+        }
+        try {
+            db.setRequestDone(requestId, done);
+        } catch (SQLException e) {
+            LOGGER.error("Failed updating crafting request {}", requestId, e);
+        }
+    }
+
+    public static synchronized void deleteRequest(UUID requestId) {
+        EconomyDatabase db = instance;
+        if (db == null) {
+            return;
+        }
+        try {
+            db.deleteRequest(requestId);
+        } catch (SQLException e) {
+            LOGGER.error("Failed deleting crafting request {}", requestId, e);
+        }
+    }
+
     public static EconomyDatabase get() {
 		return instance;
 	}

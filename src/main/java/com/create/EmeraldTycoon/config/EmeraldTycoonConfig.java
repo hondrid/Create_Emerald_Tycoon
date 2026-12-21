@@ -76,6 +76,32 @@ public final class EmeraldTycoonConfig
             .comment("Profession XP a fully supplied villager gains per day. 0 disables.")
             .defineInRange("dailyVillagerXp", 2, 0, 100);
 
+    public static final ModConfigSpec.BooleanValue REQUESTS_ENABLED = BUILDER
+            .comment("Crafting requests: players pay a fee and a villager crafts an item from the village stock. False turns the feature off.")
+            .define("requestsEnabled", true);
+
+    public static final ModConfigSpec.BooleanValue REQUEST_VANILLA_BLOCKS = BUILDER
+            .comment("If true, every vanilla (minecraft:) block that can be crafted on a crafting grid can be requested.",
+                    "Set false to allow ONLY the items listed in config/emeraldtycoon/requests/whitelist.json.",
+                    "Extra items and banned items are set in whitelist.json and blacklist.json in that folder; the blacklist always wins.")
+            .define("requestVanillaBlocks", true);
+
+    public static final ModConfigSpec.DoubleValue REQUEST_FEE_MULTIPLIER = BUILDER
+            .comment("Fee for a request = the item's base value x items made x this. 0 makes requests free (minimum 1 fragment per craft otherwise).")
+            .defineInRange("requestFeeMultiplier", 0.25, 0.0, 100.0);
+
+    public static final ModConfigSpec.IntValue REQUEST_MAX_CRAFTS = BUILDER
+            .comment("Most crafts a player can put in one request.")
+            .defineInRange("requestMaxCrafts", 64, 1, 1024);
+
+    public static final ModConfigSpec.IntValue REQUEST_CRAFTS_PER_DAY = BUILDER
+            .comment("Crafts one villager completes per in-game day, on top of their normal job.")
+            .defineInRange("requestCraftsPerDay", 8, 1, 256);
+
+    public static final ModConfigSpec.IntValue REQUEST_MAX_QUEUE = BUILDER
+            .comment("Most open requests a single villager can have at once.")
+            .defineInRange("requestMaxQueue", 5, 1, 64);
+
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();
 
