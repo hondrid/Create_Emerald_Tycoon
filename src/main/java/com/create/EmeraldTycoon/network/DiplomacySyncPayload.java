@@ -46,7 +46,7 @@ public record DiplomacySyncPayload(
     public record StockLine(ItemStack stack, int count) {}
 
     public record TripLine(UUID id, boolean caravan, String destination, String stage, int day, int totalDays,
-                           int villagers, int animals, boolean cancellable) {}
+                           int villagers, int animals, boolean cancellable, String where) {}
 
     public static final Type<DiplomacySyncPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "diplomacy_sync"));
@@ -96,6 +96,7 @@ public record DiplomacySyncPayload(
             b.writeVarInt(t.villagers());
             b.writeVarInt(t.animals());
             b.writeBoolean(t.cancellable());
+            b.writeUtf(t.where());
         });
         writeList(buf, p.reports, MAX_ENTRIES, (b, s) -> b.writeUtf(s));
         buf.writeUtf(p.status);
@@ -117,7 +118,7 @@ public record DiplomacySyncPayload(
         UUID shopVillage = buf.readUUID();
         List<StockLine> shopStock = readList(buf, DiplomacySyncPayload::readStock);
         List<TripLine> trips = readList(buf, b -> new TripLine(b.readUUID(), b.readBoolean(), b.readUtf(),
-                b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean()));
+                b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readUtf()));
         List<String> reports = readList(buf, b -> b.readUtf());
         return new DiplomacySyncPayload(villageName, bank, minVillagers, destinations, villagers, animals, stock,
                 shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean());

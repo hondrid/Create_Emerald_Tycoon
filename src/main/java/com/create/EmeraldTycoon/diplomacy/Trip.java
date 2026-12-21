@@ -69,6 +69,7 @@ public final class Trip {
         boolean refresh(Entity entity) {
             CompoundTag tag = new CompoundTag();
             if (!entity.save(tag)) return false;
+            tag.remove("leash"); // leads are put back by the trip; a saved one could drop as an item
             snapshot = tag;
             return true;
         }
@@ -119,6 +120,10 @@ public final class Trip {
     Stage stage = Stage.PREPARING;
     /** Emerald fragments the caravan is carrying. */
     long purse = 0L;
+    /** Blocks covered along the current leg, so members can reappear where the party would be. */
+    double travelled = 0.0;
+    /** Day-time ticks left in the leg when {@link #travelled} was last updated; -1 before the first update. */
+    long legRemaining = -1L;
 
     final List<Member> members = new ArrayList<>();
     final List<Goods> cargo = new ArrayList<>();
@@ -169,6 +174,67 @@ public final class Trip {
                 ? destMarket : originMarket;
     }
 
+    // ------------------------------------------------------------------ the route
+
+    boolean isOnTheMove() {
+        return stage == Stage.OUTBOUND || stage == Stage.RETURNING;
+    }
+
+    void startLeg() {
+        travelled = 0.0;
+        legRemaining = -1L;
+    }
+
+    /** Where the current leg began; {@link #anchor()} is where it ends. */
+    BlockPos legStart() {
+        return stage == Stage.OUTBOUND ? originMarket : destMarket;
+    }
+
+    double legLength() {
+        BlockPos from = legStart();
+        BlockPos to = anchor();
+        double dx = to.getX() - from.getX();
+        double dz = to.getZ() - from.getZ();
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /** Moves the party forward to a member's position along the straight line of the leg. */
+    void noteTravelled(double x, double z) {
+        double length = legLength();
+        if (length < 1.0) return;
+        BlockPos from = legStart();
+        BlockPos to = anchor();
+        double along = ((x - from.getX()) * (to.getX() - from.getX())
+                + (z - from.getZ()) * (to.getZ() - from.getZ())) / length;
+        travelled = Math.max(travelled, Math.min(length, along));
+    }
+
+    // ------------------------------------------------------------------ leads
+
+    /** Pack animals are on leads from departure until they are back or settled. */
+    boolean usesLeads() {
+        return stage == Stage.OUTBOUND || stage == Stage.TRADING || stage == Stage.RETURNING;
+    }
+
+    /** The villager leading this animal, dealt out in turn; null for villagers or if none are left. */
+    @Nullable
+    Member holderOf(Member animal) {
+        if (animal.villager) return null;
+        List<Member> villagers = new ArrayList<>();
+        int index = 0;
+        boolean before = true;
+        for (Member member : members) {
+            if (member.villager) {
+                villagers.add(member);
+            } else if (member == animal) {
+                before = false;
+            } else if (before) {
+                index++;
+            }
+        }
+        return villagers.isEmpty() ? null : villagers.get(index % villagers.size());
+    }
+
     @Nullable
     Member member(UUID entityId) {
         for (Member member : members) {
@@ -193,6 +259,8 @@ public final class Trip {
         tag.putInt("LastDay", lastDay);
         tag.putString("Stage", stage.name());
         tag.putLong("Purse", purse);
+        tag.putDouble("Travelled", travelled);
+        tag.putLong("LegRemaining", legRemaining);
 
         ListTag memberList = new ListTag();
         for (Member member : members) {
@@ -226,6 +294,8 @@ public final class Trip {
         trip.progress = tag.getInt("Progress");
         trip.stage = Stage.valueOf(tag.getString("Stage"));
         trip.purse = tag.getLong("Purse");
+        trip.travelled = tag.getDouble("Travelled");
+        trip.legRemaining = tag.contains("LegRemaining") ? tag.getLong("LegRemaining") : -1L;
 
         ListTag memberList = tag.getList("Members", Tag.TAG_COMPOUND);
         for (int i = 0; i < memberList.size(); i++) {

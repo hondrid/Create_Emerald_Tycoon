@@ -79,6 +79,8 @@ public final class Travellers {
 
     static void release(Mob mob) {
         CompoundTag data = mob.getPersistentData();
+        unleash(mob);
+        mob.clearFire();
         mob.setNoAi(data.getBoolean(PREVIOUS_NO_AI));
         mob.setInvulnerable(data.getBoolean(PREVIOUS_INVULNERABLE));
         data.remove(TRIP);
@@ -89,6 +91,13 @@ public final class Travellers {
         if (mob instanceof Villager villager) {
             villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             villager.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
+        }
+    }
+
+    /** Takes off a lead the trip put on, without dropping a lead item. */
+    static void unleash(Mob mob) {
+        if (mob.isLeashed()) {
+            mob.dropLeash(true, false);
         }
     }
 

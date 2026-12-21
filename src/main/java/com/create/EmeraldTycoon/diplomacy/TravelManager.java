@@ -35,11 +35,13 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.EntityStruckByLightningEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +49,9 @@ import java.util.UUID;
 
 /**
  * Runs trips. While a member is in loaded chunks it really walks. Once it reaches the edge of the simulated
- * area it is kept as data instead, and is placed at the other end when the arrival day comes, so nobody
- * can get stuck in an unloaded chunk.
+ * area it is kept as data instead, so nobody can get stuck in an unloaded chunk. The party's position moves on
+ * along the route, and members reappear there when a player is near enough for it to be simulated. Anyone
+ * still missing on the arrival day is placed at the destination.
  */
 @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
 public final class TravelManager {
@@ -63,6 +66,12 @@ public final class TravelManager {
     private static final double WAYPOINT_STEP = 24.0;
     private static final double GATHERED_DISTANCE = 6.0;
     private static final double ARRIVED_DISTANCE = 16.0;
+    /** An animal further than this from its villager heads towards them. */
+    private static final double LEAD_SLACK = 3.0;
+    /** Longest distance at which a lead is put on. */
+    private static final double LEAD_ATTACH = 6.0;
+    /** Vanilla snaps a lead past 10 blocks, so the animal is moved up before that. */
+    private static final double LEAD_LIMIT = 7.0;
 
     private TravelManager() {}
 
@@ -79,6 +88,9 @@ public final class TravelManager {
         for (Trip trip : data.trips()) {
             if (tick % STAGE_CHECK_INTERVAL == 0) {
                 advance(level, data, trip);
+                if (trip.isOnTheMove()) {
+                    updatePosition(level, data, trip);
+                }
             }
             driveMembers(level, data, trip, tick);
             if (trip.members.isEmpty()) {
@@ -102,6 +114,17 @@ public final class TravelManager {
         Trip trip = TripSavedData.get(level).trip(tripId);
         Trip.Member member = trip != null ? trip.member(entity.getUUID()) : null;
         if (member == null || member.stored || member.generation != Travellers.generationOf(entity)) {
+            event.setCanceled(true);
+        } else if (event.loadedFromDisk() && entity instanceof Mob mob) {
+            mob.setLeashData(null); // put back on the next tick; restoring it could drop a lead item
+        }
+    }
+
+    /** Boats and minecarts would otherwise scoop travellers up, and mounting snaps a lead. */
+    @SubscribeEvent
+    public static void onMount(EntityMountEvent event) {
+        if (!event.getLevel().isClientSide() && event.isMounting()
+                && Travellers.isTraveller(event.getEntityMounting())) {
             event.setCanceled(true);
         }
     }
@@ -143,6 +166,9 @@ public final class TravelManager {
         if (tripId == null) return;
         TripSavedData data = TripSavedData.get(level);
         Trip trip = data.trip(tripId);
+        if (trip != null && event.getEntity() instanceof Mob mob) {
+            unleashFrom(level, trip, mob);
+        }
         if (trip != null && trip.members.removeIf(m -> m.id.equals(event.getEntity().getUUID()))) {
             data.setDirty();
         }
@@ -169,9 +195,15 @@ public final class TravelManager {
     /** One-off work when a trip reaches a new stage. */
     private static void enter(ServerLevel level, TripSavedData data, Trip trip) {
         switch (trip.stage) {
-            case OUTBOUND -> log(level, trip.originVillage, trip, "Set out for " + villageName(trip.destVillage) + ".");
+            case OUTBOUND -> {
+                trip.startLeg();
+                log(level, trip.originVillage, trip, "Set out for " + villageName(trip.destVillage) + ".");
+            }
             case TRADING -> trade(level, data, trip);
-            case RETURNING -> log(level, trip.originVillage, trip, "Started home from " + villageName(trip.destVillage) + ".");
+            case RETURNING -> {
+                trip.startLeg();
+                log(level, trip.originVillage, trip, "Started home from " + villageName(trip.destVillage) + ".");
+            }
             case FINISH_HOME -> unload(level, data, trip);
             case FINISH_DEST -> settle(level, data, trip);
             default -> { }
@@ -293,101 +325,251 @@ public final class TravelManager {
         data.setDirty();
     }
 
+    // ------------------------------------------------------------------ position
+
+    /**
+     * Moves the party along its route. While members are in the world they set the pace; with everyone out
+     * of sight it covers the rest of the distance evenly, so it arrives on time.
+     */
+    private static void updatePosition(ServerLevel level, TripSavedData data, Trip trip) {
+        int endDay = trip.stage == Trip.Stage.OUTBOUND ? trip.travelDays + 1 : 2 * trip.travelDays + 2;
+        long remaining = Math.max(0L,
+                (endDay - trip.progress) * 24000L - Math.floorMod(level.getDayTime(), 24000L));
+
+        boolean seen = false;
+        for (Trip.Member member : trip.members) {
+            if (member.stored) continue;
+            Entity entity = level.getEntity(member.id);
+            if (entity != null) {
+                seen = true;
+                trip.noteTravelled(entity.getX(), entity.getZ());
+            }
+        }
+        if (!seen && trip.legRemaining > 0L && remaining < trip.legRemaining) {
+            double length = trip.legLength();
+            trip.travelled = length - (length - trip.travelled) * remaining / trip.legRemaining;
+        }
+        trip.legRemaining = remaining;
+        data.setDirty();
+    }
+
+    /** The point on the route where the party currently is, at ground level once that chunk is loaded. */
+    static BlockPos position(ServerLevel level, Trip trip) {
+        double length = trip.legLength();
+        // At either end use the market's own height rather than whatever roof is above it
+        if (trip.travelled < ARRIVED_DISTANCE) return trip.legStart();
+        if (length - trip.travelled < ARRIVED_DISTANCE) return trip.anchor();
+        BlockPos from = trip.legStart();
+        BlockPos to = trip.anchor();
+        double part = trip.travelled / length;
+        int x = (int) Math.floor(from.getX() + (to.getX() - from.getX()) * part);
+        int z = (int) Math.floor(from.getZ() + (to.getZ() - from.getZ()) * part);
+        BlockPos probe = new BlockPos(x, from.getY(), z);
+        if (!level.isLoaded(probe)) return probe;
+        return new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+    }
+
+    /**
+     * True when the point and the ground around it are being simulated. Requiring the margin stops members
+     * from appearing right on the edge and dropping straight back out.
+     */
+    private static boolean isSimulated(ServerLevel level, BlockPos pos) {
+        for (int dx = -16; dx <= 16; dx += 16) {
+            for (int dz = -16; dz <= 16; dz += 16) {
+                if (!isReady(level, pos.offset(dx, 0, dz))) return false;
+            }
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------------ members
 
     private static void driveMembers(ServerLevel level, TripSavedData data, Trip trip, int tick) {
-        for (int i = trip.members.size() - 1; i >= 0; i--) {
-            Trip.Member member = trip.members.get(i);
-            BlockPos anchor = trip.anchor();
-            Entity entity = level.getEntity(member.id);
-
-            if (member.stored) {
-                if (entity != null) {
-                    entity.discard(); // outdated copy
-                    continue;
-                }
-                boolean finishing = trip.stage.isFinal();
-                boolean waiting = trip.stage == Trip.Stage.PREPARING || trip.stage == Trip.Stage.TRADING;
-                if (!finishing && !waiting) continue; // on the road
-                if (EntityType.by(member.snapshot).isEmpty()) {
-                    // e.g. the mod that added this animal was removed; don't keep the trip open for ever
-                    EmeraldTycoonMain.LOGGER.warn("Dropping traveller {} ({}): unknown entity", member.name, member.id);
-                    trip.members.remove(i);
-                    data.setDirty();
-                    continue;
-                }
-                if (finishing && tick % STAGE_CHECK_INTERVAL == 0) {
-                    ChunkPos chunk = new ChunkPos(anchor);
-                    level.getChunkSource().addRegionTicket(ARRIVAL_TICKET, chunk, 2, chunk);
-                }
-                if (tick % STAGE_CHECK_INTERVAL == 0 && isReady(level, anchor)) {
-                    Mob placed = place(level, member, anchor, i);
-                    data.setDirty();
-                    if (placed != null && finishing) {
-                        arrive(trip, placed);
-                        trip.members.remove(i);
-                    }
-                }
-                continue;
-            }
-
-            if (!(entity instanceof Mob mob) || !mob.isAlive()) {
-                if (++member.missingTicks > MISSING_LIMIT) {
-                    // Unloaded before we could store it: fall back on the last snapshot
-                    member.stored = true;
-                    member.generation++;
-                    member.missingTicks = 0;
-                    data.setDirty();
-                }
-                continue;
-            }
-            member.missingTicks = 0;
-
-            double distance = horizontalDistance(mob, anchor);
-            boolean there = distance <= (trip.stage == Trip.Stage.TRADING || trip.stage.isFinal()
-                    ? ARRIVED_DISTANCE : GATHERED_DISTANCE);
-            // Leaving the simulated area: carry on as data. Someone already in place can stay as they are
-            if (!there && !level.isPositionEntityTicking(mob.blockPosition())) {
-                store(data, member, mob);
-                continue;
-            }
-
-            mob.setPortalCooldown();
-            switch (trip.stage) {
-                case PREPARING, OUTBOUND, RETURNING -> {
-                    if (there) {
-                        hold(mob);
-                    } else {
-                        walk(level, member, mob, anchor, tick);
-                    }
-                }
-                case TRADING -> {
-                    if (there) {
-                        hold(mob);
-                    } else {
-                        store(data, member, mob); // didn't make it in time
-                        continue;
-                    }
-                }
-                case FINISH_HOME, FINISH_DEST -> {
-                    if (there) {
-                        arrive(trip, mob);
-                        trip.members.remove(i);
-                        data.setDirty();
-                    } else {
-                        store(data, member, mob);
-                    }
-                    continue;
-                }
-            }
-            if (tick % SNAPSHOT_INTERVAL == 0) {
-                member.refresh(mob);
-                data.setDirty();
+        // Villagers were added first, so each one is handled before the animals it leads
+        for (Trip.Member member : new ArrayList<>(trip.members)) {
+            Trip.Member holder = trip.usesLeads() ? trip.holderOf(member) : null;
+            if (holder != null) {
+                driveLedAnimal(level, data, trip, member, holder, tick);
+            } else {
+                driveMember(level, data, trip, member, tick);
             }
         }
     }
 
-    private static void arrive(Trip trip, Mob mob) {
+    private static void driveMember(ServerLevel level, TripSavedData data, Trip trip, Trip.Member member, int tick) {
+        BlockPos anchor = trip.anchor();
+        Entity entity = level.getEntity(member.id);
+
+        if (member.stored) {
+            if (entity != null) {
+                entity.discard(); // outdated copy
+            } else if (tick % STAGE_CHECK_INTERVAL == 0 && !dropIfUnknown(data, trip, member)) {
+                bringBack(level, data, trip, member, anchor);
+            }
+            return;
+        }
+
+        if (!(entity instanceof Mob mob) || !mob.isAlive()) {
+            noteMissing(data, member);
+            return;
+        }
+        member.missingTicks = 0;
+
+        double distance = horizontalDistance(mob, anchor);
+        boolean there = distance <= (trip.stage == Trip.Stage.TRADING || trip.stage.isFinal()
+                ? ARRIVED_DISTANCE : GATHERED_DISTANCE);
+        // Leaving the simulated area: carry on as data. Someone already in place can stay as they are
+        if (!there && !level.isPositionEntityTicking(mob.blockPosition())) {
+            store(level, data, trip, member, mob);
+            return;
+        }
+
+        mob.setPortalCooldown();
+        switch (trip.stage) {
+            case PREPARING, OUTBOUND, RETURNING -> {
+                if (there) {
+                    hold(mob);
+                } else {
+                    walk(level, member, mob, anchor, tick);
+                }
+            }
+            case TRADING -> {
+                if (there) {
+                    hold(mob);
+                } else {
+                    store(level, data, trip, member, mob); // didn't make it in time
+                    return;
+                }
+            }
+            case FINISH_HOME, FINISH_DEST -> {
+                if (there) {
+                    arrive(level, trip, mob);
+                    trip.members.remove(member);
+                    data.setDirty();
+                } else {
+                    store(level, data, trip, member, mob);
+                }
+                return;
+            }
+        }
+        if (tick % SNAPSHOT_INTERVAL == 0) {
+            member.refresh(mob);
+            data.setDirty();
+        }
+    }
+
+    /** Puts a stored member back where the current stage wants them, if that place allows it yet. */
+    private static void bringBack(ServerLevel level, TripSavedData data, Trip trip, Trip.Member member,
+                                  BlockPos anchor) {
+        int index = trip.members.indexOf(member);
+        if (trip.isOnTheMove()) {
+            BlockPos here = position(level, trip);
+            if (isSimulated(level, here)) {
+                place(level, member, here, index);
+                data.setDirty();
+            }
+            return;
+        }
+        boolean finishing = trip.stage.isFinal();
+        if (finishing) {
+            // The trip can't end without them, so load the spot
+            ChunkPos chunk = new ChunkPos(anchor);
+            level.getChunkSource().addRegionTicket(ARRIVAL_TICKET, chunk, 2, chunk);
+        }
+        if (isReady(level, anchor)) {
+            Mob placed = place(level, member, anchor, index);
+            data.setDirty();
+            if (placed != null && finishing) {
+                arrive(level, trip, placed);
+                trip.members.remove(member);
+            }
+        }
+    }
+
+    /** A pack animal on a lead goes wherever its villager is, in the world or out of it. */
+    private static void driveLedAnimal(ServerLevel level, TripSavedData data, Trip trip, Trip.Member member,
+                                       Trip.Member holder, int tick) {
+        Entity entity = level.getEntity(member.id);
+
+        if (member.stored) {
+            if (entity != null) {
+                entity.discard(); // outdated copy
+            } else if (tick % STAGE_CHECK_INTERVAL == 0 && !holder.stored
+                    && level.getEntity(holder.id) instanceof Mob lead
+                    && level.isPositionEntityTicking(lead.blockPosition())
+                    && !dropIfUnknown(data, trip, member)) {
+                place(level, member, lead.blockPosition(), 0);
+                data.setDirty();
+            }
+            return;
+        }
+
+        if (!(entity instanceof Mob animal) || !animal.isAlive()) {
+            noteMissing(data, member);
+            return;
+        }
+        member.missingTicks = 0;
+
+        if (holder.stored) {
+            store(level, data, trip, member, animal);
+            return;
+        }
+        if (!(level.getEntity(holder.id) instanceof Mob lead)) return; // not loaded yet
+
+        double gap = animal.distanceTo(lead);
+        if (gap > LEAD_LIMIT) {
+            animal.teleportTo(lead.getX(), lead.getY(), lead.getZ());
+            gap = 0.0;
+        }
+        animal.setPortalCooldown();
+        if (animal.getLeashHolder() != lead && gap <= LEAD_ATTACH) {
+            animal.setLeashedTo(lead, true);
+        }
+        if (gap > LEAD_SLACK) {
+            if (animal.isNoAi()) animal.setNoAi(false);
+            if (tick % WAYPOINT_INTERVAL == 0) animal.getNavigation().moveTo(lead, 1.2);
+        } else if (lead.isNoAi()) {
+            hold(animal);
+        } else if (animal.isNoAi()) {
+            animal.setNoAi(false);
+        }
+        if (tick % SNAPSHOT_INTERVAL == 0) {
+            member.refresh(animal);
+            data.setDirty();
+        }
+    }
+
+    private static void noteMissing(TripSavedData data, Trip.Member member) {
+        if (++member.missingTicks > MISSING_LIMIT) {
+            // Unloaded before we could store it: fall back on the last snapshot
+            member.stored = true;
+            member.generation++;
+            member.missingTicks = 0;
+            data.setDirty();
+        }
+    }
+
+    /** E.g. the mod that added this animal was removed; the trip mustn't stay open for ever. */
+    private static boolean dropIfUnknown(TripSavedData data, Trip trip, Trip.Member member) {
+        if (EntityType.by(member.snapshot).isPresent()) return false;
+        EmeraldTycoonMain.LOGGER.warn("Dropping traveller {} ({}): unknown entity", member.name, member.id);
+        trip.members.remove(member);
+        data.setDirty();
+        return true;
+    }
+
+    /** Takes the leads off any animals this villager is holding. */
+    private static void unleashFrom(ServerLevel level, Trip trip, Mob holder) {
+        for (Trip.Member member : trip.members) {
+            if (!member.villager && level.getEntity(member.id) instanceof Mob animal
+                    && animal.getLeashHolder() == holder) {
+                Travellers.unleash(animal);
+            }
+        }
+    }
+
+    private static void arrive(ServerLevel level, Trip trip, Mob mob) {
+        unleashFrom(level, trip, mob);
         if (trip.stage == Trip.Stage.FINISH_DEST && mob instanceof Villager villager) {
             Travellers.forgetHome(villager); // anything claimed along the way
         }
@@ -436,10 +618,16 @@ public final class TravelManager {
         mob.setNoAi(true);
     }
 
-    private static void store(TripSavedData data, Trip.Member member, Mob mob) {
+    private static void store(ServerLevel level, TripSavedData data, Trip trip, Trip.Member member, Mob mob) {
         if (mob.isSleeping()) mob.stopSleeping();
         mob.stopRiding();
         mob.ejectPassengers();
+        // Leads must come off first: a lead whose holder vanishes drops as an item
+        unleashFrom(level, trip, mob);
+        Travellers.unleash(mob);
+        if (trip.isOnTheMove()) {
+            trip.noteTravelled(mob.getX(), mob.getZ());
+        }
         if (member.refresh(mob)) {
             member.stored = true;
             member.generation++;

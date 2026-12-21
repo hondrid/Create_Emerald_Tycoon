@@ -102,10 +102,15 @@ public final class DiplomacyService {
             if (!trip.originVillage.equals(home.getVillageId())) continue;
             int people = (int) trip.members.stream().filter(m -> m.villager).count();
             int total = Trip.totalDays(trip.type, trip.travelDays);
+            String where = "";
+            if (trip.isOnTheMove()) {
+                BlockPos at = TravelManager.position(level, trip);
+                where = "x " + at.getX() + ", z " + at.getZ();
+            }
             lines.add(new TripLine(trip.id, trip.type == Trip.Type.CARAVAN,
                     TravelManager.villageName(trip.destVillage), trip.stage.label(),
                     Math.min(trip.progress + 1, total), total, people, trip.members.size() - people,
-                    trip.stage == Trip.Stage.PREPARING));
+                    trip.stage == Trip.Stage.PREPARING, where));
         }
 
         List<String> reports = new ArrayList<>();

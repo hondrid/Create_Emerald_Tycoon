@@ -301,6 +301,9 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
                     PanelText.TEXT, false);
             g.drawString(font, "Day " + t.day() + " of " + t.totalDays() + ", " + t.villagers() + " villagers, "
                     + t.animals() + " animals", x, rowY + ROW - 1, PanelText.MUTED, false);
+            if (!t.where().isEmpty() && over(x, rowY, 240, 2 * ROW)) {
+                tooltip = List.of(Component.literal("Currently around " + t.where()));
+            }
             if (t.cancellable()) {
                 button(g, x + 190, rowY + 3, 50, "Call off", true, () -> PacketDistributor.sendToServer(
                         new DiplomacyActionPayload(DiplomacyActionPayload.Action.CANCEL, t.id())));
