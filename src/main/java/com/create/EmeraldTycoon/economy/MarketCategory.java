@@ -3,13 +3,11 @@ package com.create.EmeraldTycoon.economy;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 
 import net.minecraft.core.Holder;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.biome.Biome;
 import net.neoforged.neoforge.common.Tags;
 
@@ -32,16 +30,6 @@ public enum MarketCategory {
 
     public long defaultBaseFragments() {
         return defaultBaseFragments;
-    }
-
-    public static MarketCategory classify(ItemStack stack) {
-        if (stack.is(FOOD.tag) || stack.has(DataComponents.FOOD)) {
-            return FOOD;
-        }
-        if (stack.is(RESOURCES.tag)) {
-            return RESOURCES;
-        }
-        return GOODS;
     }
 
     /**

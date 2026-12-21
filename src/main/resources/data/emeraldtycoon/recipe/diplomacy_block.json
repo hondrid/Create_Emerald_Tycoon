@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "ECE",
+    "PMP",
+    "PPP"
+  ],
+  "key": {
+    "E": { "item": "minecraft:emerald" },
+    "C": { "item": "minecraft:compass" },
+    "P": { "tag": "minecraft:planks" },
+    "M": { "item": "emeraldtycoon:general_market" }
+  },
+  "result": {
+    "id": "emeraldtycoon:diplomacy_block",
+    "count": 1
+  }
+}

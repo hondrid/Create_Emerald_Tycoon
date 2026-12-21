@@ -104,8 +104,16 @@ public class GeneralMarketBlock extends BaseEntityBlock {
         }
     }
     
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!state.is(newState.getBlock()) && level instanceof ServerLevel serverLevel) {
+            VillageEconomySaveData.get(serverLevel).unregisterMarketPos(pos);
+        }
+        super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+
     private static void seedStarterStockIfEmpty(VillageEconomy economy) {
-        if (!economy.getAllItemStock().isEmpty()) {
+        if (!economy.getAllItemStock().isEmpty() || !economy.getVariantStock().isEmpty()) {
             return;
         }
         // Starter goods villagers can sell right away

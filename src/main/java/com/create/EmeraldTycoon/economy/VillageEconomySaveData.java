@@ -9,6 +9,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -37,6 +38,13 @@ public class VillageEconomySaveData extends SavedData {
     private final Map<BlockPos, UUID> bellToVillageId = new HashMap<>();
     private final List<PendingBellRebind> pendingRebinds = new ArrayList<>();
     private final Set<BlockPos> marketPositions = new HashSet<>();
+    private final Map<BlockPos, MarketInfo> marketInfo = new HashMap<>();
+
+    /**
+     * What is remembered about a market while its chunks are unloaded: the village it serves, the transport
+     * animals seen at the last census and what that village wanted (used to price a visiting caravan).
+     */
+    public record MarketInfo(UUID villageId, int transportAnimals, Map<ResourceLocation, Integer> needs) {}
 
     public VillageEconomySaveData() {}
 
@@ -61,7 +69,31 @@ public class VillageEconomySaveData extends SavedData {
     }
 
     public void unregisterMarketPos(BlockPos marketPos) {
+        marketInfo.remove(marketPos);
         if (marketPositions.remove(marketPos.immutable())) {
+            setDirty();
+        }
+    }
+
+    @Nullable
+    public MarketInfo getMarketInfo(BlockPos marketPos) {
+        return marketInfo.get(marketPos);
+    }
+
+    /** Remembers which village a market serves, keeping the last census figures. */
+    public void recordMarketVillage(BlockPos marketPos, UUID villageId) {
+        MarketInfo old = marketInfo.get(marketPos);
+        if (old != null && old.villageId().equals(villageId)) {
+            return;
+        }
+        marketInfo.put(marketPos.immutable(), new MarketInfo(villageId, 0, Map.of()));
+        setDirty();
+    }
+
+    public void recordMarketCensus(BlockPos marketPos, UUID villageId, int transportAnimals,
+                                   Map<ResourceLocation, Integer> needs) {
+        MarketInfo next = new MarketInfo(villageId, transportAnimals, Map.copyOf(needs));
+        if (!next.equals(marketInfo.put(marketPos.immutable(), next))) {
             setDirty();
         }
     }
@@ -230,6 +262,19 @@ public class VillageEconomySaveData extends SavedData {
         }
         tag.put("MarketPositions", marketList);
 
+        ListTag infoList = new ListTag();
+        for (Map.Entry<BlockPos, MarketInfo> entry : marketInfo.entrySet()) {
+            CompoundTag info = new CompoundTag();
+            info.put("Pos", NbtUtils.writeBlockPos(entry.getKey()));
+            info.putUUID("VillageId", entry.getValue().villageId());
+            info.putInt("Animals", entry.getValue().transportAnimals());
+            CompoundTag needs = new CompoundTag();
+            entry.getValue().needs().forEach((id, count) -> needs.putInt(id.toString(), count));
+            info.put("Needs", needs);
+            infoList.add(info);
+        }
+        tag.put("MarketInfo", infoList);
+
         return tag;
     }
 
@@ -284,6 +329,20 @@ public class VillageEconomySaveData extends SavedData {
             if (coords.length == 3) {
                 data.marketPositions.add(new BlockPos(coords[0], coords[1], coords[2]));
             }
+        }
+
+        ListTag infoList = tag.getList("MarketInfo", Tag.TAG_COMPOUND);
+        for (int i = 0; i < infoList.size(); i++) {
+            CompoundTag info = infoList.getCompound(i);
+            BlockPos pos = NbtUtils.readBlockPos(info, "Pos").orElse(null);
+            if (pos == null || !info.hasUUID("VillageId")) continue;
+            Map<ResourceLocation, Integer> needs = new HashMap<>();
+            CompoundTag needTag = info.getCompound("Needs");
+            for (String key : needTag.getAllKeys()) {
+                ResourceLocation id = ResourceLocation.tryParse(key);
+                if (id != null) needs.put(id, needTag.getInt(key));
+            }
+            data.marketInfo.put(pos, new MarketInfo(info.getUUID("VillageId"), info.getInt("Animals"), Map.copyOf(needs)));
         }
 
         return data;

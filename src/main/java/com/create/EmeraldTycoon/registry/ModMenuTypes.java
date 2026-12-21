@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.registry;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.menu.DenominationsMenu;
+import com.create.EmeraldTycoon.menu.DiplomacyMenu;
 import com.create.EmeraldTycoon.menu.ExportBlockMenu;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.menu.ImportBlockMenu;
@@ -37,6 +38,10 @@ public final class ModMenuTypes {
     public static final DeferredHolder<MenuType<?>, MenuType<ManagementMenu>> MANAGEMENT_MENU =
             MENU_TYPES.register("management_menu",
                     () -> IMenuTypeExtension.create(ManagementMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<DiplomacyMenu>> DIPLOMACY_MENU =
+            MENU_TYPES.register("diplomacy_menu",
+                    () -> IMenuTypeExtension.create(DiplomacyMenu::new));
 
     private ModMenuTypes() {}
 

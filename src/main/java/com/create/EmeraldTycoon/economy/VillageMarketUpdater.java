@@ -1,6 +1,8 @@
 package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.diplomacy.Travellers;
+import com.create.EmeraldTycoon.diplomacy.TripSavedData;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import net.minecraft.core.BlockPos;
@@ -12,6 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.monster.Pillager;
@@ -61,6 +64,10 @@ public final class VillageMarketUpdater {
         Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
         int villagers = census.values().stream().mapToInt(Integer::intValue).sum();
         if (villagers == 0) {
+            // Everyone being on the road is not the same as the village dying out
+            if (TripSavedData.get(level).hasTripFrom(economy.getVillageId())) {
+                return true;
+            }
             if (hasAnyVillager(level, marketPos)) {
                 return true; // only babies left, keep the old numbers
             }
@@ -76,6 +83,10 @@ public final class VillageMarketUpdater {
         economy.setVillagerCount(villagers);
         economy.setBedCount(scanBedCount(level, marketPos));
         VillageNeeds.refreshIfStale(level, marketPos, economy);
+        if (level.dimension() == Level.OVERWORLD) {
+            saveData.recordMarketCensus(marketPos, economy.getVillageId(),
+                    Travellers.transportAnimals(level, marketPos).size(), economy.getNeedTargets());
+        }
 
         if (elapsedDays != 0 || firstCensus) {
             boolean dayPassed = elapsedDays > 0 && !firstCensus;
@@ -97,7 +108,8 @@ public final class VillageMarketUpdater {
                     && EmeraldTycoonConfig.VIOLENT_RIOT_EFFECTS.get()) {
                 applyViolentRiotEffects(level, marketPos, villagers);
                 int remaining = scanVillageCensus(level, marketPos).values().stream().mapToInt(Integer::intValue).sum();
-                if (remaining == 0 && !hasAnyVillager(level, marketPos)) {
+                if (remaining == 0 && !hasAnyVillager(level, marketPos)
+                        && !TripSavedData.get(level).hasTripFrom(economy.getVillageId())) {
                     saveData.deleteVillage(economy.getVillageId());
                     return false;
                 }
@@ -180,7 +192,8 @@ public final class VillageMarketUpdater {
     public static Map<VillagerProfession, Integer> scanVillageCensus(ServerLevel level, BlockPos center) {
         double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
         AABB box = new AABB(center).inflate(radius);
-        List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box, v -> v.isAlive() && !v.isBaby());
+        List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box,
+                v -> v.isAlive() && !v.isBaby() && !Travellers.isTraveller(v));
 
         Map<VillagerProfession, Integer> census = new HashMap<>();
         for (Villager villager : villagers) {
@@ -200,7 +213,8 @@ public final class VillageMarketUpdater {
     private static void applyViolentRiotEffects(ServerLevel level, BlockPos center, int villagerCount) {
         double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
         AABB box = new AABB(center).inflate(radius);
-        List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box, v -> v.isAlive() && !v.isBaby());
+        List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box,
+                v -> v.isAlive() && !v.isBaby() && !Travellers.isTraveller(v));
 
         int toConvert = villagerCount >= 3 ? Math.max(1, villagers.size() / 5) : 0;
         int converted = 0;
@@ -234,7 +248,7 @@ public final class VillageMarketUpdater {
         int total = 0;
         for (Map.Entry<ResourceLocation, Integer> entry : economy.getAllItemStock().entrySet()) {
             Item item = BuiltInRegistries.ITEM.get(entry.getKey());
-            if (MarketCategory.classify(new ItemStack(item)) == targetCategory) {
+            if (PriceCatalog.categoryOf(new ItemStack(item)) == targetCategory) {
                 total += entry.getValue();
             }
         }

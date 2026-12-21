@@ -1,6 +1,7 @@
 package com.create.EmeraldTycoon.registry;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.block.DiplomacyBlock;
 import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.block.GeneralMarketBlock;
 import com.create.EmeraldTycoon.block.ImportBlock;
@@ -57,6 +58,15 @@ public final class ModBlocks {
     public static final DeferredBlock<ManagementBlock> MANAGEMENT_BLOCK = registerBlockWithItem(
             "management_block",
             props -> new ManagementBlock(props
+                    .mapColor(MapColor.WOOD)
+                    .instrument(NoteBlockInstrument.BASS)
+                    .strength(2.5f, 6.0f)
+                    .sound(SoundType.WOOD))
+    );
+
+    public static final DeferredBlock<DiplomacyBlock> DIPLOMACY_BLOCK = registerBlockWithItem(
+            "diplomacy_block",
+            props -> new DiplomacyBlock(props
                     .mapColor(MapColor.WOOD)
                     .instrument(NoteBlockInstrument.BASS)
                     .strength(2.5f, 6.0f)

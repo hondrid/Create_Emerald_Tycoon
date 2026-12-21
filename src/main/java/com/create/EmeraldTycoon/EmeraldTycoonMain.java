@@ -31,9 +31,9 @@ public class EmeraldTycoonMain {
         ModMenuTypes.register(modEventBus);
         modEventBus.addListener((net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent event) -> {
             event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
-                ModBlockEntities.IMPORT_BLOCK.get(), (input, side) -> input.getCoins());
+                ModBlockEntities.IMPORT_BLOCK.get(), (input, side) -> input.getAutomationHandler());
             event.registerBlockEntity(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
-                ModBlockEntities.EXPORT_BLOCK.get(), (export, side) -> export.getCoins());
+                ModBlockEntities.EXPORT_BLOCK.get(), (export, side) -> export.getAutomationHandler());
         });
 
         // 3. Populate creative tabs
@@ -48,6 +48,7 @@ public class EmeraldTycoonMain {
             event.accept(ModBlocks.IMPORT_BLOCK);
             event.accept(ModBlocks.EXPORT_BLOCK);
             event.accept(ModBlocks.MANAGEMENT_BLOCK);
+            event.accept(ModBlocks.DIPLOMACY_BLOCK);
         } else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
             event.accept(ModItems.EMERALD_FRAGMENT);
             event.accept(ModItems.ENCHANTED_EMERALD_BLOCK);

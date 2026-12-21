@@ -118,6 +118,9 @@ public class ExportBlock extends BaseEntityBlock {
             for (int i = 0; i < export.getCoins().getSlots(); i++) {
                 Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), export.getCoins().getStackInSlot(i).copy());
             }
+            for (int i = 0; i < export.getOutput().getSlots(); i++) {
+                Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), export.getOutput().getStackInSlot(i).copy());
+            }
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
     }

@@ -2,30 +2,28 @@ package com.create.EmeraldTycoon.block.entity;
 
 import com.create.EmeraldTycoon.block.ImportBlock;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
+import com.create.EmeraldTycoon.economy.ItemData;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
+import com.create.EmeraldTycoon.economy.PriceCatalog;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
+import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
-import com.create.EmeraldTycoon.economy.VillageNeeds;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.BundleContents;
-import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.ItemStackHandler;
 
 import javax.annotation.Nullable;
 import java.util.Map;
@@ -33,12 +31,27 @@ import java.util.Map;
 public class ImportBlockEntity extends BlockEntity {
     private static final int PROCESS_INTERVAL_TICKS = 20;
     private static final int MAX_ITEMS_PER_CYCLE = 16;
+    private static final int GOODS_SLOTS = 9;
 
     @Nullable
     private BlockPos linkedMarketPos;
     private long localFallbackFragments = 0L;
     private int tickCooldown = 0;
     private final CoinInventory coins = new CoinInventory(this::setChanged);
+
+    /** Goods pushed in by funnels, chutes, hoppers or pipes, waiting to be sold. */
+    private final ItemStackHandler goods = new ItemStackHandler(GOODS_SLOTS) {
+        @Override
+        public boolean isItemValid(int slot, ItemStack stack) {
+            return level != null && ItemData.canStore(stack, level.registryAccess());
+        }
+
+        @Override
+        protected void onContentsChanged(int slot) {
+            setChanged();
+        }
+    };
+    private final AutomationItemHandler automation = AutomationItemHandler.forImport(coins, goods);
 
     public ImportBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.IMPORT_BLOCK.get(), pos, state);
@@ -58,7 +71,7 @@ public class ImportBlockEntity extends BlockEntity {
             blockEntity.setChanged();
         }
         blockEntity.coins.condense();
-        blockEntity.pullAndSellFromAttachedInventory(serverLevel, state);
+        blockEntity.sellGoods(serverLevel, state);
     }
 
     public boolean refreshMarketLink(ServerLevel level) {
@@ -71,10 +84,11 @@ public class ImportBlockEntity extends BlockEntity {
         return marketBE != null;
     }
 
-    private void pullAndSellFromAttachedInventory(ServerLevel level, BlockState state) {
+    /** Sells what automation pushed in first, then pulls from a touching inventory. */
+    private void sellGoods(ServerLevel level, BlockState state) {
         Direction facing = state.getValue(ImportBlock.FACING);
-        IItemHandler handler = MarketLinkHelper.findAttachedInventory(level, worldPosition, facing);
-        if (handler == null || !refreshMarketLink(level)) {
+        IItemHandler source = MarketLinkHelper.findAttachedInventory(level, worldPosition, facing);
+        if ((source == null && !hasWaitingGoods()) || !refreshMarketLink(level)) {
             return;
         }
         GeneralMarketBlockEntity marketBE = MarketLinkHelper.resolveMarket(level, linkedMarketPos, worldPosition);
@@ -83,51 +97,82 @@ public class ImportBlockEntity extends BlockEntity {
             return; // paused: items stay where they are until there's a village to buy them
         }
 
-        MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(worldPosition));
-        Map<VillagerProfession, Integer> census = VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos());
+        Sale sale = new Sale(level, economy,
+                BiomePriceManager.resolve(level.getBiome(worldPosition)),
+                VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos()));
 
-        int remainingQuota = MAX_ITEMS_PER_CYCLE;
-        boolean soldFood = false;
-        for (int slot = 0; slot < handler.getSlots() && remainingQuota > 0; slot++) {
-            ItemStack preview = handler.extractItem(slot, remainingQuota, true);
-            if (!isSellable(preview)) {
-                continue;
-            }
-            // Don't take anything we couldn't pay for in full
-            if (!coins.canAdd(MarketPricingEngine.calculateInputTotalFragments(
-                    economy, preview, preview.getCount(), biomeMults, census))) {
-                break;
-            }
-
-            ItemStack extracted = handler.extractItem(slot, preview.getCount(), false);
-            if (extracted.isEmpty()) {
-                continue;
-            }
-
-            int count = extracted.getCount();
-            remainingQuota -= count;
-            long payout = MarketPricingEngine.calculateInputTotalFragments(economy, extracted, count, biomeMults, census);
-            economy.addItemStock(BuiltInRegistries.ITEM.getKey(extracted.getItem()), count);
-            coins.add(payout);
-            soldFood |= MarketCategory.classify(extracted) == MarketCategory.FOOD;
-            com.create.EmeraldTycoon.economy.VillageEconomySaveData.get(level).markEconomyDirty();
-            EconomyDatabaseManager.syncVillageToDatabase(economy);
+        sale.sellFrom(goods);
+        if (source != null) {
+            sale.sellFrom(source);
         }
-        if (soldFood) {
+        if (sale.soldFood) {
             VillageMarketUpdater.refreshComfortAndMood(level, economy);
         }
     }
 
-    /** Never sells currency, or containers whose contents would be destroyed. */
-    private static boolean isSellable(ItemStack stack) {
-        return !stack.isEmpty()
-                && !VillageNeeds.isCurrency(stack)
-                && !stack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).nonEmptyItems().iterator().hasNext()
-                && stack.getOrDefault(DataComponents.BUNDLE_CONTENTS, BundleContents.EMPTY).isEmpty();
+    private boolean hasWaitingGoods() {
+        for (int slot = 0; slot < goods.getSlots(); slot++) {
+            if (!goods.getStackInSlot(slot).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** One cycle's worth of selling, shared between both sources. */
+    private final class Sale {
+        private final ServerLevel level;
+        private final VillageEconomy economy;
+        private final MarketCategory.BiomeMultipliers biomeMults;
+        private final Map<VillagerProfession, Integer> census;
+        private int remainingQuota = MAX_ITEMS_PER_CYCLE;
+        private boolean soldFood = false;
+
+        private Sale(ServerLevel level, VillageEconomy economy, MarketCategory.BiomeMultipliers biomeMults,
+                     Map<VillagerProfession, Integer> census) {
+            this.level = level;
+            this.economy = economy;
+            this.biomeMults = biomeMults;
+            this.census = census;
+        }
+
+        private void sellFrom(IItemHandler handler) {
+            for (int slot = 0; slot < handler.getSlots() && remainingQuota > 0; slot++) {
+                ItemStack preview = handler.extractItem(slot, remainingQuota, true);
+                if (!ItemData.canStore(preview, level.registryAccess())) {
+                    continue;
+                }
+                // Don't take anything we couldn't pay for in full
+                if (!coins.canAdd(MarketPricingEngine.calculateInputTotalFragments(
+                        economy, preview, preview.getCount(), biomeMults, census))) {
+                    break;
+                }
+
+                ItemStack extracted = handler.extractItem(slot, preview.getCount(), false);
+                if (extracted.isEmpty()) {
+                    continue;
+                }
+
+                int count = extracted.getCount();
+                remainingQuota -= count;
+                long payout = MarketPricingEngine.calculateInputTotalFragments(economy, extracted, count, biomeMults, census);
+                economy.addStack(extracted, count);
+                coins.add(payout);
+                soldFood |= PriceCatalog.categoryOf(extracted) == MarketCategory.FOOD;
+                VillageEconomySaveData.get(level).markEconomyDirty();
+                EconomyDatabaseManager.syncVillageToDatabase(economy);
+            }
+        }
     }
 
     public CoinInventory getCoins() {
         return coins;
+    }
+
+    public ItemStackHandler getGoods() {
+        return goods;
+    }
+
+    public IItemHandler getAutomationHandler() {
+        return automation;
     }
 
     public boolean isLinked(ServerLevel level) {
@@ -177,6 +222,7 @@ public class ImportBlockEntity extends BlockEntity {
         }
         tag.putLong("LocalFallbackFragments", localFallbackFragments);
         tag.put("Coins", coins.serializeNBT(registries));
+        tag.put("Goods", goods.serializeNBT(registries));
     }
 
     @Override
@@ -186,6 +232,9 @@ public class ImportBlockEntity extends BlockEntity {
         this.localFallbackFragments = Math.max(0L, tag.getLong("LocalFallbackFragments"));
         if (tag.contains("Coins")) {
             coins.deserializeNBT(registries, tag.getCompound("Coins"));
+        }
+        if (tag.contains("Goods")) {
+            goods.deserializeNBT(registries, tag.getCompound("Goods"));
         }
     }
 }

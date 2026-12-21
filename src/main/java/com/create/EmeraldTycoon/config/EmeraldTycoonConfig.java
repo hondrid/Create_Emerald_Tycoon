@@ -46,6 +46,10 @@ public final class EmeraldTycoonConfig
             .comment("Multiplier applied when inputting/selling items into the village market.")
             .defineInRange("inputSpread", 0.85, 0.1, 3.0);
 
+    public static final ModConfigSpec.DoubleValue ENCHANT_LEVEL_BONUS = BUILDER
+            .comment("Extra value per enchantment level on an item, as a share of its base price (0.25 = +25% per level). Curses don't count.")
+            .defineInRange("enchantLevelBonus", 0.25, 0.0, 5.0);
+
     public static final ModConfigSpec.DoubleValue UNWANTED_ITEM_MULTIPLIER = BUILDER
             .comment("Price multiplier for items no villager trade or recipe currently needs. Selling is still allowed; it just pays less.")
             .defineInRange("unwantedItemMultiplier", 0.6, 0.05, 1.0);
@@ -101,6 +105,18 @@ public final class EmeraldTycoonConfig
     public static final ModConfigSpec.IntValue REQUEST_MAX_QUEUE = BUILDER
             .comment("Most open requests a single villager can have at once.")
             .defineInRange("requestMaxQueue", 5, 1, 64);
+
+    public static final ModConfigSpec.IntValue CARAVAN_BLOCKS_PER_DAY = BUILDER
+            .comment("Distance a caravan or migration covers in one in-game day. Sets the travel time.")
+            .defineInRange("caravanBlocksPerDay", 1000, 50, 100000);
+
+    public static final ModConfigSpec.IntValue CARAVAN_MIN_VILLAGERS = BUILDER
+            .comment("Villagers needed to form a trading caravan.")
+            .defineInRange("caravanMinVillagers", 3, 1, 16);
+
+    public static final ModConfigSpec.BooleanValue CARAVAN_NEEDS_TAMED_ANIMALS = BUILDER
+            .comment("Only tamed horses, mules and other transport animals can join a caravan or migration.")
+            .define("caravanNeedsTamedAnimals", true);
 
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();

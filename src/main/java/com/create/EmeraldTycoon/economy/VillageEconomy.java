@@ -2,17 +2,24 @@ package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.economy.db.EconomyDatabase;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 public class VillageEconomy {
 
@@ -61,6 +68,12 @@ public class VillageEconomy {
     private long emeraldFragments;
     private final Map<ResourceLocation, Integer> itemStock = new HashMap<>();
     private final Set<ResourceLocation> dirtyItems = new HashSet<>();
+    // Items carrying data (enchanted, damaged, named...). itemStock above only counts plain ones,
+    // so villagers never eat or craft with these.
+    private final Map<ItemKey, Integer> variantStock = new LinkedHashMap<>();
+    private final Map<ItemKey, String> variantRows = new HashMap<>(); // the database text for each variant
+    private final Set<ItemKey> dirtyVariants = new HashSet<>();
+    private final Set<String> staleRows = new HashSet<>();
     private final Map<UUID, ResourceLocation> jobAssignments = new HashMap<>();
     private float comfortMultiplier = 1.0f;
     private MoodState moodState = MoodState.NORMAL;
@@ -120,6 +133,7 @@ public class VillageEconomy {
                     state.bedCount()
             );
             economy.itemStock.putAll(db.loadItems(villageId));
+            db.loadVariants(villageId, economy);
             economy.jobAssignments.putAll(db.loadJobAssignments(villageId));
             return economy;
         } catch (Exception ignored) {
@@ -185,6 +199,110 @@ public class VillageEconomy {
 
     public Map<ResourceLocation, Integer> getAllItemStock() {
         return Collections.unmodifiableMap(itemStock);
+    }
+
+    // ------------------------------------------------------------------ stacks (item + data)
+
+    /** Puts goods into stock, keeping all of their data. */
+    public void addStack(ItemStack stack, int count) {
+        if (stack.isEmpty() || count <= 0) return;
+        if (ItemData.isPlain(stack)) {
+            addItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()), count);
+            return;
+        }
+        ItemKey key = ItemKey.of(stack);
+        variantStock.merge(key, count, Integer::sum);
+        dirtyVariants.add(key);
+    }
+
+    /** Takes exactly this version of the item out of stock. */
+    public boolean removeStack(ItemStack stack, int count) {
+        if (count <= 0) return true;
+        if (ItemData.isPlain(stack)) {
+            return removeItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()), count);
+        }
+        ItemKey key = ItemKey.of(stack);
+        int current = variantStock.getOrDefault(key, 0);
+        if (current < count) return false;
+        if (current == count) {
+            variantStock.remove(key);
+        } else {
+            variantStock.put(key, current - count);
+        }
+        dirtyVariants.add(key);
+        return true;
+    }
+
+    /** Units of exactly this version of the item. */
+    public int getStackCount(ItemStack stack) {
+        if (ItemData.isPlain(stack)) {
+            return getItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        }
+        return variantStock.getOrDefault(ItemKey.of(stack), 0);
+    }
+
+    /** Plain and data-bearing units together; this is what saturates the sale price. */
+    public int getTotalStock(ResourceLocation itemId) {
+        Item item = BuiltInRegistries.ITEM.get(itemId);
+        long total = getItemStock(itemId);
+        for (Map.Entry<ItemKey, Integer> entry : variantStock.entrySet()) {
+            if (entry.getKey().toStack(1).is(item)) {
+                total += entry.getValue();
+            }
+        }
+        return (int) Math.min(Integer.MAX_VALUE, total);
+    }
+
+    /** One sample stack per version of this item in stock, plain first. */
+    public List<ItemStack> stockedStacks(Item item) {
+        List<ItemStack> out = new ArrayList<>();
+        if (getItemStock(BuiltInRegistries.ITEM.getKey(item)) > 0) {
+            out.add(new ItemStack(item));
+        }
+        for (ItemKey key : variantStock.keySet()) {
+            ItemStack stack = key.toStack(1);
+            if (stack.is(item)) out.add(stack);
+        }
+        return out;
+    }
+
+    public Map<ItemKey, Integer> getVariantStock() {
+        return Collections.unmodifiableMap(variantStock);
+    }
+
+    // ------------------------------------------------------------------ database support
+
+    /** Used while loading; {@code row} is the stored text of this variant. */
+    public void restoreVariant(ItemStack stack, int count, String row) {
+        if (ItemData.isPlain(stack)) { // no longer differs from a new item
+            addItemStock(BuiltInRegistries.ITEM.getKey(stack.getItem()), count);
+            staleRows.add(row);
+            return;
+        }
+        ItemKey key = ItemKey.of(stack);
+        variantStock.merge(key, count, Integer::sum);
+        if (variantRows.putIfAbsent(key, row) != null) { // two rows for one variant: merge them
+            staleRows.add(row);
+            dirtyVariants.add(key);
+        }
+    }
+
+    /** Rows that have to be written or deleted, keyed by stored text; a count of 0 means delete. */
+    public Map<String, Map.Entry<ResourceLocation, Integer>> snapshotDirtyVariants(Function<ItemStack, String> encoder) {
+        Map<String, Map.Entry<ResourceLocation, Integer>> out = new HashMap<>();
+        for (ItemKey key : dirtyVariants) {
+            ItemStack stack = key.toStack(1);
+            String row = variantRows.computeIfAbsent(key, k -> encoder.apply(stack));
+            if (row != null) {
+                out.put(row, Map.entry(BuiltInRegistries.ITEM.getKey(stack.getItem()),
+                        variantStock.getOrDefault(key, 0)));
+            }
+        }
+        return out;
+    }
+
+    public Set<String> getStaleRows() {
+        return Collections.unmodifiableSet(staleRows);
     }
 
     /** What this villager was told to produce each day, or null for the random pick. */
@@ -257,7 +375,7 @@ public class VillageEconomy {
     }
     
     public boolean isDirty() { 
-    	return stateDirty || !dirtyItems.isEmpty(); 
+    	return stateDirty || !dirtyItems.isEmpty() || !dirtyVariants.isEmpty() || !staleRows.isEmpty();
     }
     public boolean isStateDirty() { 
     	return stateDirty; 
@@ -310,5 +428,10 @@ public class VillageEconomy {
     public void clearDirty() {
         stateDirty = false;
         dirtyItems.clear();
+        for (ItemKey key : dirtyVariants) {
+            if (!variantStock.containsKey(key)) variantRows.remove(key);
+        }
+        dirtyVariants.clear();
+        staleRows.clear();
     }
 }

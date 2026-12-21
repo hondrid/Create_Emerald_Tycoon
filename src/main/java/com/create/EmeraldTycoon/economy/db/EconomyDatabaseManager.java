@@ -55,7 +55,7 @@ public final class EconomyDatabaseManager {
             Path economyDir = worldDir
                     .resolve("emeraldtycoon")
                     .resolve("economy");
-            EconomyDatabase db = new EconomyDatabase(economyDir);
+            EconomyDatabase db = new EconomyDatabase(economyDir, server.registryAccess());
             instance = db;
         } catch (Exception e) {
             LOGGER.error("Failed to initialize EmeraldTycoon EconomyDatabase", e);

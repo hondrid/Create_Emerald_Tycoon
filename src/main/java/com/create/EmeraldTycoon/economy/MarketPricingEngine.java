@@ -130,11 +130,13 @@ public final class MarketPricingEngine {
     ) {
         PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        int stock = economy.getItemStock(id);
+        // Every version of the item counts, so slightly different damage values can't dodge saturation
+        int stock = economy.getTotalStock(id);
+        double factor = ItemData.valueFactor(stack);
         long total = 0L;
         for (int i = 0; i < qty; i++) {
             double unitValue = computeRawUnitValue(economy, entry, id, stock + i, biomeMults, census, false);
-            long unitPay = Math.max(0L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get()));
+            long unitPay = Math.max(0L, Math.round(unitValue * EmeraldTycoonConfig.INPUT_SPREAD.get() * factor));
             if (unitPay == 0L) {
                 // Once saturated to 0, all subsequent units in the same batch are also 0
                 break;
@@ -163,11 +165,13 @@ public final class MarketPricingEngine {
     ) {
         PriceCatalog.PriceEntry entry = PriceCatalog.resolve(stack);
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        int stock = economy.getItemStock(id);
+        // Only this exact version counts: never cheaper than what was paid for it on the way in
+        int stock = economy.getStackCount(stack);
+        double factor = ItemData.valueFactor(stack);
         long total = 0L;
         for (int i = 0; i < qty; i++) {
             double unitValue = computeRawUnitValue(economy, entry, id, Math.max(0, stock - i - 1), biomeMults, census, true);
-            total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get()));
+            total += Math.max(1L, Math.round(unitValue * EmeraldTycoonConfig.EXPORT_SPREAD.get() * factor));
         }
         return total;
     }

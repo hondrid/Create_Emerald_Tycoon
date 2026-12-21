@@ -5,10 +5,11 @@ import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import javax.annotation.Nullable;
@@ -47,18 +48,18 @@ public record GeneralMarketSyncPayload(
     public static final int MAX_LIST_SIZE = 64;
 
     /** Visible item stack in a market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
-    public record SlotItem(int slot, ResourceLocation itemId, int count, int stock) {}
+    public record SlotItem(int slot, ItemStack stack, int stock) {}
 
     /** Buy/sell price for one market display slot (0 .. TOTAL_MARKET_SLOTS - 1). */
     public record SlotPrice(int slot, long buyPrice, long sellPrice) {}
 
     /** What the village would pay per unit for an item currently in the player's inventory. */
-    public record ItemQuote(ResourceLocation itemId, long sellPrice) {}
+    public record ItemQuote(ItemStack stack, long sellPrice) {}
 
     public static final Type<GeneralMarketSyncPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "general_market_sync"));
 
-    public static final StreamCodec<FriendlyByteBuf, GeneralMarketSyncPayload> STREAM_CODEC =
+    public static final StreamCodec<RegistryFriendlyByteBuf, GeneralMarketSyncPayload> STREAM_CODEC =
             StreamCodec.of(GeneralMarketSyncPayload::write, GeneralMarketSyncPayload::read);
 
     public static long packScroll(int rowOffset, int totalRows) {
@@ -73,7 +74,7 @@ public record GeneralMarketSyncPayload(
         return (int) packed;
     }
 
-    private static void write(FriendlyByteBuf buf, GeneralMarketSyncPayload p) {
+    private static void write(RegistryFriendlyByteBuf buf, GeneralMarketSyncPayload p) {
         buf.writeBlockPos(p.marketPos);
         buf.writeVarInt(p.activeTab);
         buf.writeUtf(p.villageName != null ? p.villageName : "");
@@ -96,8 +97,7 @@ public record GeneralMarketSyncPayload(
         buf.writeVarInt(items.size());
         for (SlotItem item : items) {
             buf.writeVarInt(item.slot());
-            buf.writeResourceLocation(item.itemId());
-            buf.writeVarInt(item.count());
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, item.stack());
             buf.writeVarInt(item.stock());
         }
 
@@ -112,14 +112,14 @@ public record GeneralMarketSyncPayload(
         List<ItemQuote> quotes = capped(p.sellQuotes);
         buf.writeVarInt(quotes.size());
         for (ItemQuote q : quotes) {
-            buf.writeResourceLocation(q.itemId());
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, q.stack());
             buf.writeVarLong(q.sellPrice());
         }
 
         buf.writeUtf(p.statusMessage != null ? p.statusMessage : "");
     }
 
-    private static GeneralMarketSyncPayload read(FriendlyByteBuf buf) {
+    private static GeneralMarketSyncPayload read(RegistryFriendlyByteBuf buf) {
         BlockPos pos = buf.readBlockPos();
         int tab = buf.readVarInt();
         String name = buf.readUtf();
@@ -141,7 +141,7 @@ public record GeneralMarketSyncPayload(
         int itemCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
         List<SlotItem> items = new ArrayList<>(itemCount);
         for (int i = 0; i < itemCount; i++) {
-            items.add(new SlotItem(buf.readVarInt(), buf.readResourceLocation(), buf.readVarInt(), buf.readVarInt()));
+            items.add(new SlotItem(buf.readVarInt(), ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readVarInt()));
         }
 
         int slotCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
@@ -153,7 +153,7 @@ public record GeneralMarketSyncPayload(
         int quoteCount = Math.min(MAX_LIST_SIZE, Math.max(0, buf.readVarInt()));
         List<ItemQuote> quotes = new ArrayList<>(quoteCount);
         for (int i = 0; i < quoteCount; i++) {
-            quotes.add(new ItemQuote(buf.readResourceLocation(), buf.readVarLong()));
+            quotes.add(new ItemQuote(ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readVarLong()));
         }
 
         String status = buf.readUtf();

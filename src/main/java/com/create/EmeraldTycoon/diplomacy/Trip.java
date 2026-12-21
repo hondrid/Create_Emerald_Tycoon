@@ -1,0 +1,264 @@
+package com.create.EmeraldTycoon.diplomacy;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/** One caravan or migration, from the order until everyone is settled again. */
+public final class Trip {
+
+    public enum Type { CARAVAN, MIGRATION }
+
+    public enum Stage {
+        PREPARING("getting ready"),
+        OUTBOUND("on the way there"),
+        TRADING("trading"),
+        RETURNING("on the way home"),
+        FINISH_HOME("arriving home"),
+        FINISH_DEST("settling in");
+
+        private final String label;
+
+        Stage(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        public boolean isFinal() {
+            return this == FINISH_HOME || this == FINISH_DEST;
+        }
+    }
+
+    /** A villager or pack animal on the trip. */
+    public static final class Member {
+        final UUID id;
+        final boolean villager;
+        final String name;
+        /** Full entity data, used to bring the member back when it isn't in the world. */
+        CompoundTag snapshot = new CompoundTag();
+        /** True while the member exists only as data. */
+        boolean stored = false;
+        /** Bumped on every store, so an outdated copy left in an unloaded chunk is thrown away. */
+        int generation = 0;
+
+        // not saved
+        int missingTicks = 0;
+        @Nullable
+        BlockPos waypoint;
+
+        Member(UUID id, boolean villager, String name) {
+            this.id = id;
+            this.villager = villager;
+            this.name = name;
+        }
+
+        /** Copies the live entity's data into this record. False if it can't be saved right now. */
+        boolean refresh(Entity entity) {
+            CompoundTag tag = new CompoundTag();
+            if (!entity.save(tag)) return false;
+            snapshot = tag;
+            return true;
+        }
+    }
+
+    /** An item (with its data) and how many of it. */
+    public static final class Goods {
+        final ItemStack stack;
+        int count;
+
+        public Goods(ItemStack stack, int count) {
+            this.stack = stack.copyWithCount(1);
+            this.count = count;
+        }
+
+        public ItemStack stack() {
+            return stack.copy();
+        }
+
+        public int count() {
+            return count;
+        }
+
+        static void merge(List<Goods> list, ItemStack stack, int count) {
+            if (stack.isEmpty() || count <= 0) return;
+            for (Goods goods : list) {
+                if (ItemStack.isSameItemSameComponents(goods.stack, stack)) {
+                    goods.count += count;
+                    return;
+                }
+            }
+            list.add(new Goods(stack, count));
+        }
+    }
+
+    final UUID id;
+    final Type type;
+    final UUID owner;
+    final UUID originVillage;
+    final UUID destVillage;
+    final BlockPos originMarket;
+    final BlockPos destMarket;
+    final int travelDays;
+
+    /** Days passed since the order was given. */
+    int progress = 0;
+    int lastDay;
+    Stage stage = Stage.PREPARING;
+    /** Emerald fragments the caravan is carrying. */
+    long purse = 0L;
+
+    final List<Member> members = new ArrayList<>();
+    final List<Goods> cargo = new ArrayList<>();
+    final List<Goods> wants = new ArrayList<>();
+    final List<Goods> bought = new ArrayList<>();
+
+    Trip(UUID id, Type type, UUID owner, UUID originVillage, UUID destVillage,
+         BlockPos originMarket, BlockPos destMarket, int travelDays, int today) {
+        this.id = id;
+        this.type = type;
+        this.owner = owner;
+        this.originVillage = originVillage;
+        this.destVillage = destVillage;
+        this.originMarket = originMarket.immutable();
+        this.destMarket = destMarket.immutable();
+        this.travelDays = travelDays;
+        this.lastDay = today;
+    }
+
+    /** Total days until the trip is over: one day of preparation, the travel, and the arrival day. */
+    public static int totalDays(Type type, int travelDays) {
+        return type == Type.CARAVAN ? 2 * travelDays + 2 : travelDays + 1;
+    }
+
+    /** Which stage the trip should be in after {@code progress} days. */
+    Stage stageAt(int progress) {
+        if (progress <= 0) return Stage.PREPARING;
+        if (progress <= travelDays) return Stage.OUTBOUND;
+        if (type == Type.MIGRATION) return Stage.FINISH_DEST;
+        if (progress == travelDays + 1) return Stage.TRADING;
+        if (progress <= 2 * travelDays + 1) return Stage.RETURNING;
+        return Stage.FINISH_HOME;
+    }
+
+    Stage nextStage() {
+        return switch (stage) {
+            case PREPARING -> Stage.OUTBOUND;
+            case OUTBOUND -> type == Type.MIGRATION ? Stage.FINISH_DEST : Stage.TRADING;
+            case TRADING -> Stage.RETURNING;
+            case RETURNING -> Stage.FINISH_HOME;
+            default -> stage;
+        };
+    }
+
+    /** Where the members are heading, or waiting, in the current stage. */
+    BlockPos anchor() {
+        return stage == Stage.OUTBOUND || stage == Stage.TRADING || stage == Stage.FINISH_DEST
+                ? destMarket : originMarket;
+    }
+
+    @Nullable
+    Member member(UUID entityId) {
+        for (Member member : members) {
+            if (member.id.equals(entityId)) return member;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    CompoundTag save(HolderLookup.Provider registries) {
+        CompoundTag tag = new CompoundTag();
+        tag.putUUID("Id", id);
+        tag.putString("Type", type.name());
+        tag.putUUID("Owner", owner);
+        tag.putUUID("OriginVillage", originVillage);
+        tag.putUUID("DestVillage", destVillage);
+        tag.put("OriginMarket", NbtUtils.writeBlockPos(originMarket));
+        tag.put("DestMarket", NbtUtils.writeBlockPos(destMarket));
+        tag.putInt("TravelDays", travelDays);
+        tag.putInt("Progress", progress);
+        tag.putInt("LastDay", lastDay);
+        tag.putString("Stage", stage.name());
+        tag.putLong("Purse", purse);
+
+        ListTag memberList = new ListTag();
+        for (Member member : members) {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID("Id", member.id);
+            entry.putBoolean("Villager", member.villager);
+            entry.putString("Name", member.name);
+            entry.put("Snapshot", member.snapshot);
+            entry.putBoolean("Stored", member.stored);
+            entry.putInt("Generation", member.generation);
+            memberList.add(entry);
+        }
+        tag.put("Members", memberList);
+        tag.put("Cargo", saveGoods(cargo, registries));
+        tag.put("Wants", saveGoods(wants, registries));
+        tag.put("Bought", saveGoods(bought, registries));
+        return tag;
+    }
+
+    static Trip load(CompoundTag tag, HolderLookup.Provider registries) {
+        Trip trip = new Trip(
+                tag.getUUID("Id"),
+                Type.valueOf(tag.getString("Type")),
+                tag.getUUID("Owner"),
+                tag.getUUID("OriginVillage"),
+                tag.getUUID("DestVillage"),
+                NbtUtils.readBlockPos(tag, "OriginMarket").orElse(BlockPos.ZERO),
+                NbtUtils.readBlockPos(tag, "DestMarket").orElse(BlockPos.ZERO),
+                tag.getInt("TravelDays"),
+                tag.getInt("LastDay"));
+        trip.progress = tag.getInt("Progress");
+        trip.stage = Stage.valueOf(tag.getString("Stage"));
+        trip.purse = tag.getLong("Purse");
+
+        ListTag memberList = tag.getList("Members", Tag.TAG_COMPOUND);
+        for (int i = 0; i < memberList.size(); i++) {
+            CompoundTag entry = memberList.getCompound(i);
+            Member member = new Member(entry.getUUID("Id"), entry.getBoolean("Villager"), entry.getString("Name"));
+            member.snapshot = entry.getCompound("Snapshot");
+            member.stored = entry.getBoolean("Stored");
+            member.generation = entry.getInt("Generation");
+            trip.members.add(member);
+        }
+        loadGoods(tag.getList("Cargo", Tag.TAG_COMPOUND), trip.cargo, registries);
+        loadGoods(tag.getList("Wants", Tag.TAG_COMPOUND), trip.wants, registries);
+        loadGoods(tag.getList("Bought", Tag.TAG_COMPOUND), trip.bought, registries);
+        return trip;
+    }
+
+    private static ListTag saveGoods(List<Goods> list, HolderLookup.Provider registries) {
+        ListTag out = new ListTag();
+        for (Goods goods : list) {
+            if (goods.count <= 0) continue;
+            CompoundTag entry = new CompoundTag();
+            entry.put("Item", goods.stack.save(registries));
+            entry.putInt("Count", goods.count);
+            out.add(entry);
+        }
+        return out;
+    }
+
+    private static void loadGoods(ListTag in, List<Goods> out, HolderLookup.Provider registries) {
+        for (int i = 0; i < in.size(); i++) {
+            CompoundTag entry = in.getCompound(i);
+            ItemStack.parse(registries, entry.getCompound("Item"))
+                    .ifPresent(stack -> out.add(new Goods(stack, entry.getInt("Count"))));
+        }
+    }
+}

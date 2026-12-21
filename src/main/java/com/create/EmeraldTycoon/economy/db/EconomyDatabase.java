@@ -1,10 +1,12 @@
 package com.create.EmeraldTycoon.economy.db;
 
+import com.create.EmeraldTycoon.economy.ItemData;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.npc.Villager;
@@ -126,8 +128,10 @@ public final class EconomyDatabase implements AutoCloseable {
     private final Path directory;
     private final Path dbPath;
     private final Connection conn;
+    private final HolderLookup.Provider registries; // needed to read and write item data
 
-    public EconomyDatabase(Path economyFolder) throws SQLException, IOException {
+    public EconomyDatabase(Path economyFolder, HolderLookup.Provider registries) throws SQLException, IOException {
+        this.registries = registries;
         this.directory = economyFolder;
         Files.createDirectories(this.directory);
         this.dbPath = this.directory.resolve("emeraldtycoon.db").toAbsolutePath().normalize();
@@ -190,6 +194,18 @@ public final class EconomyDatabase implements AutoCloseable {
                     bed_count          INTEGER NOT NULL DEFAULT 0 CHECK (bed_count >= 0),
                     last_updated_day   INTEGER NOT NULL DEFAULT 0
                 );
+            """);
+
+            // Items with data (enchantments, damage, names...), one row per exact variant
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS village_item_variants (
+                    village_id TEXT NOT NULL,
+                    data       TEXT NOT NULL,
+                    item_id    TEXT NOT NULL,
+                    stock      INTEGER NOT NULL CHECK (stock > 0),
+                    PRIMARY KEY (village_id, data),
+                    FOREIGN KEY (village_id) REFERENCES village_state(village_id) ON DELETE CASCADE
+                ) WITHOUT ROWID;
             """);
 
             st.execute("""
@@ -343,6 +359,10 @@ public final class EconomyDatabase implements AutoCloseable {
             try (PreparedStatement psItems = conn.prepareStatement(deleteItemsSql)) {
                 psItems.setString(1, villageId.toString());
                 psItems.executeUpdate();
+            }
+            try (PreparedStatement psVariants = conn.prepareStatement("DELETE FROM village_item_variants WHERE village_id = ?;")) {
+                psVariants.setString(1, villageId.toString());
+                psVariants.executeUpdate();
             }
             try (PreparedStatement psLog = conn.prepareStatement("DELETE FROM villager_log WHERE village_id = ?;")) {
                 psLog.setString(1, villageId.toString());
@@ -810,6 +830,43 @@ public final class EconomyDatabase implements AutoCloseable {
         return out;
     }
 
+    /** Rows that can't be read right now (e.g. a removed mod) stay in the file untouched. */
+    public synchronized void loadVariants(UUID villageId, VillageEconomy economy) throws SQLException {
+        String sql = "SELECT data, item_id, stock FROM village_item_variants WHERE village_id = ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, villageId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String data = rs.getString("data");
+                    ResourceLocation id = ResourceLocation.tryParse(rs.getString("item_id"));
+                    if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
+                        continue;
+                    }
+                    ItemStack stack;
+                    try {
+                        stack = ItemData.decode(data, registries);
+                    } catch (RuntimeException e) {
+                        stack = ItemStack.EMPTY;
+                    }
+                    if (stack.isEmpty()) {
+                        LOGGER.warn("Unreadable stored item {} in village {}; leaving it in the database", id, villageId);
+                        continue;
+                    }
+                    economy.restoreVariant(stack, rs.getInt("stock"), data);
+                }
+            }
+        }
+    }
+
+    private String encodeOrNull(ItemStack stack) {
+        try {
+            return ItemData.encode(stack, registries);
+        } catch (RuntimeException e) {
+            LOGGER.error("Could not encode item data for {}", stack, e);
+            return null;
+        }
+    }
+
     /** Writes every dirty village in ONE transaction. Must run on the server thread. */
     public synchronized int flush(Collection<VillageEconomy> economies) throws SQLException {
         List<VillageEconomy> dirty = new ArrayList<>();
@@ -837,12 +894,19 @@ public final class EconomyDatabase implements AutoCloseable {
                 ON CONFLICT(village_id, item_id) DO UPDATE SET stock = excluded.stock;
                 """;
         String deleteItem = "DELETE FROM village_market_items WHERE village_id = ? AND item_id = ?;";
+        String upsertVariant = """
+                INSERT INTO village_item_variants (village_id, data, item_id, stock) VALUES (?, ?, ?, ?)
+                ON CONFLICT(village_id, data) DO UPDATE SET stock = excluded.stock;
+                """;
+        String deleteVariant = "DELETE FROM village_item_variants WHERE village_id = ? AND data = ?;";
 
         boolean prevAutoCommit = conn.getAutoCommit();
         conn.setAutoCommit(false);
         try (PreparedStatement state = conn.prepareStatement(stateSql);
              PreparedStatement up = conn.prepareStatement(upsertItem);
-             PreparedStatement del = conn.prepareStatement(deleteItem)) {
+             PreparedStatement del = conn.prepareStatement(deleteItem);
+             PreparedStatement upVariant = conn.prepareStatement(upsertVariant);
+             PreparedStatement delVariant = conn.prepareStatement(deleteVariant)) {
             for (VillageEconomy e : dirty) {
                 String vid = e.getVillageId().toString();
                 if (e.isStateDirty()) {
@@ -863,10 +927,28 @@ public final class EconomyDatabase implements AutoCloseable {
                     if (change.getValue() > 0) target.setInt(3, change.getValue());
                     target.addBatch();
                 }
+                for (String row : e.getStaleRows()) {
+                    delVariant.setString(1, vid);
+                    delVariant.setString(2, row);
+                    delVariant.addBatch();
+                }
+                for (var change : e.snapshotDirtyVariants(this::encodeOrNull).entrySet()) {
+                    int stock = change.getValue().getValue();
+                    PreparedStatement target = stock > 0 ? upVariant : delVariant;
+                    target.setString(1, vid);
+                    target.setString(2, change.getKey());
+                    if (stock > 0) {
+                        target.setString(3, change.getValue().getKey().toString());
+                        target.setInt(4, stock);
+                    }
+                    target.addBatch();
+                }
             }
             state.executeBatch();   // state rows first: item rows reference them
             up.executeBatch();
             del.executeBatch();     // sold-out items are deleted, which fixes the resurrection bug
+            delVariant.executeBatch();
+            upVariant.executeBatch();
             conn.commit();
         } catch (SQLException ex) {
             conn.rollback();

@@ -10,9 +10,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
@@ -754,8 +752,7 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
             lines.add(Component.literal("Click to Sell from Inventory (Shift: x8)")
                     .withStyle(ChatFormatting.GRAY));
         } else if (this.hoveredSlot.index >= GeneralMarketMenu.TOTAL_MARKET_SLOTS) {
-            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            long unitSell = this.menu.getSellQuote(itemId);
+            long unitSell = this.menu.getSellQuote(stack);
             if (unitSell > 0L) {
                 lines.add(Component.literal("Sell to Village: +" + GeneralMarketMenu.formatFragments(unitSell) + " / ea")
                         .withStyle(ChatFormatting.AQUA));
@@ -765,10 +762,14 @@ public class GeneralMarketScreen extends AbstractContainerScreen<GeneralMarketMe
                 requestQuoteRefresh();
             }
         }
-        //ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem().asItem());
-        long stock = this.menu.getSellingDbStock(this.hoveredSlot.index);//this.menu.getSellingStock(itemId);
-        lines.add(Component.literal("Village Stock: " + String.format(Locale.ROOT, "%,d", stock))
-                .withStyle(ChatFormatting.YELLOW));
+        int index = this.hoveredSlot.index;
+        if (index < GeneralMarketMenu.TOTAL_MARKET_SLOTS) {
+            long stock = index < GeneralMarketMenu.GRID_SLOT_COUNT
+                    ? this.menu.getSellingDbStock(index)
+                    : this.menu.getBuyingDbStock(index - GeneralMarketMenu.GRID_SLOT_COUNT);
+            lines.add(Component.literal("Village Stock: " + String.format(Locale.ROOT, "%,d", stock))
+                    .withStyle(ChatFormatting.YELLOW));
+        }
 
         guiGraphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
     }

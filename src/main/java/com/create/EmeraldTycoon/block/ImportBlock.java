@@ -118,6 +118,9 @@ public class ImportBlock extends BaseEntityBlock {
             for (int i = 0; i < input.getCoins().getSlots(); i++) {
                 Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), input.getCoins().getStackInSlot(i).copy());
             }
+            for (int i = 0; i < input.getGoods().getSlots(); i++) {
+                Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), input.getGoods().getStackInSlot(i).copy());
+            }
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
     }

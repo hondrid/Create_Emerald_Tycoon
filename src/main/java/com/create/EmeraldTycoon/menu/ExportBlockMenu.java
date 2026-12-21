@@ -1,6 +1,7 @@
 package com.create.EmeraldTycoon.menu;
 
 import com.create.EmeraldTycoon.block.entity.ExportBlockEntity;
+import com.create.EmeraldTycoon.economy.ItemData;
 import com.create.EmeraldTycoon.economy.VillageNeeds;
 import com.create.EmeraldTycoon.network.BalanceSyncPayload;
 import com.create.EmeraldTycoon.registry.ModBlocks;
@@ -117,7 +118,7 @@ public class ExportBlockMenu extends AbstractContainerMenu {
     }
 
     private void setFilter(int slot, ItemStack stack) {
-        ItemStack ghost = stack.isEmpty() || VillageNeeds.isCurrency(stack) ? ItemStack.EMPTY : new ItemStack(stack.getItem());
+        ItemStack ghost = ItemData.filterGhost(stack);
         if (ItemStack.matches(filters.getItem(slot), ghost)) return;
         filters.setItem(slot, ghost);
         data.set(slot, 1);
@@ -161,7 +162,7 @@ public class ExportBlockMenu extends AbstractContainerMenu {
         }
         int free = -1;
         for (int i = 0; i < FILTERS; i++) {
-            if (filters.getItem(i).is(stack.getItem())) return ItemStack.EMPTY;
+            if (ItemStack.isSameItemSameComponents(filters.getItem(i), ItemData.filterGhost(stack))) return ItemStack.EMPTY;
             if (free < 0 && filters.getItem(i).isEmpty()) free = i;
         }
         if (free >= 0 && !stack.isEmpty()) setFilter(free, stack);

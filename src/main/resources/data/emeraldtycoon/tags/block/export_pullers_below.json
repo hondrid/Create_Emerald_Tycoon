@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:hopper",
+    {
+      "id": "create:chute",
+      "required": false
+    },
+    {
+      "id": "create:smart_chute",
+      "required": false
+    }
+  ]
+}

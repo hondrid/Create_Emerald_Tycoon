@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "create:andesite_funnel",
+      "required": false
+    },
+    {
+      "id": "create:brass_funnel",
+      "required": false
+    },
+    {
+      "id": "create:andesite_belt_funnel",
+      "required": false
+    },
+    {
+      "id": "create:brass_belt_funnel",
+      "required": false
+    }
+  ]
+}

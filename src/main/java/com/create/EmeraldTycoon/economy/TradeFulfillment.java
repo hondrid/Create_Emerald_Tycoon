@@ -1,7 +1,6 @@
 package com.create.EmeraldTycoon.economy;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -109,7 +108,7 @@ public final class TradeFulfillment {
         if (paid.isEmpty() || VillageNeeds.isCurrency(paid)) {
             return;
         }
-        economy.addItemStock(BuiltInRegistries.ITEM.getKey(paid.getItem()), paid.getCount());
+        economy.addStack(paid, paid.getCount());
     }
 
     private static boolean canAfford(Inventory inv, ItemStack a, ItemStack b) {

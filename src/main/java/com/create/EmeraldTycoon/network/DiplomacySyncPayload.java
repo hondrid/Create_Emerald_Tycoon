@@ -1,0 +1,165 @@
+package com.create.EmeraldTycoon.network;
+
+import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.menu.DiplomacyMenu;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+
+/** Server -> client: everything the Diplomacy screen shows. */
+public record DiplomacySyncPayload(
+        String villageName,
+        long bank,
+        int minCaravanVillagers,
+        List<Destination> destinations,
+        List<Candidate> villagers,
+        List<Animal> animals,
+        List<StockLine> stock,
+        UUID shopVillage,
+        List<StockLine> shopStock,
+        List<TripLine> trips,
+        List<String> reports,
+        String status,
+        boolean departed
+) implements CustomPacketPayload {
+
+    public static final int MAX_ENTRIES = 64;
+    public static final int MAX_STOCK = 256;
+
+    public record Destination(UUID villageId, String name, ResourceLocation biome, float comfort, String mood,
+                              int villagers, int beds, int animals, int distance, int travelDays) {}
+
+    public record Candidate(UUID id, String name, ResourceLocation profession, int level) {}
+
+    /** {@code problem} is empty when the animal can be taken. */
+    public record Animal(UUID id, String name, boolean chest, int distance, String problem) {}
+
+    public record StockLine(ItemStack stack, int count) {}
+
+    public record TripLine(UUID id, boolean caravan, String destination, String stage, int day, int totalDays,
+                           int villagers, int animals, boolean cancellable) {}
+
+    public static final Type<DiplomacySyncPayload> TYPE =
+            new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "diplomacy_sync"));
+
+    public static final StreamCodec<RegistryFriendlyByteBuf, DiplomacySyncPayload> STREAM_CODEC =
+            StreamCodec.of(DiplomacySyncPayload::write, DiplomacySyncPayload::read);
+
+    private static void write(RegistryFriendlyByteBuf buf, DiplomacySyncPayload p) {
+        buf.writeUtf(p.villageName);
+        buf.writeLong(p.bank);
+        buf.writeVarInt(p.minCaravanVillagers);
+        writeList(buf, p.destinations, MAX_ENTRIES, (b, d) -> {
+            b.writeUUID(d.villageId());
+            b.writeUtf(d.name());
+            b.writeResourceLocation(d.biome());
+            b.writeFloat(d.comfort());
+            b.writeUtf(d.mood());
+            b.writeVarInt(d.villagers());
+            b.writeVarInt(d.beds());
+            b.writeVarInt(d.animals());
+            b.writeVarInt(d.distance());
+            b.writeVarInt(d.travelDays());
+        });
+        writeList(buf, p.villagers, MAX_ENTRIES, (b, v) -> {
+            b.writeUUID(v.id());
+            b.writeUtf(v.name());
+            b.writeResourceLocation(v.profession());
+            b.writeVarInt(v.level());
+        });
+        writeList(buf, p.animals, MAX_ENTRIES, (b, a) -> {
+            b.writeUUID(a.id());
+            b.writeUtf(a.name());
+            b.writeBoolean(a.chest());
+            b.writeVarInt(a.distance());
+            b.writeUtf(a.problem());
+        });
+        writeList(buf, p.stock, MAX_STOCK, DiplomacySyncPayload::writeStock);
+        buf.writeUUID(p.shopVillage);
+        writeList(buf, p.shopStock, MAX_STOCK, DiplomacySyncPayload::writeStock);
+        writeList(buf, p.trips, MAX_ENTRIES, (b, t) -> {
+            b.writeUUID(t.id());
+            b.writeBoolean(t.caravan());
+            b.writeUtf(t.destination());
+            b.writeUtf(t.stage());
+            b.writeVarInt(t.day());
+            b.writeVarInt(t.totalDays());
+            b.writeVarInt(t.villagers());
+            b.writeVarInt(t.animals());
+            b.writeBoolean(t.cancellable());
+        });
+        writeList(buf, p.reports, MAX_ENTRIES, (b, s) -> b.writeUtf(s));
+        buf.writeUtf(p.status);
+        buf.writeBoolean(p.departed);
+    }
+
+    private static DiplomacySyncPayload read(RegistryFriendlyByteBuf buf) {
+        String villageName = buf.readUtf();
+        long bank = buf.readLong();
+        int minVillagers = buf.readVarInt();
+        List<Destination> destinations = readList(buf, b -> new Destination(b.readUUID(), b.readUtf(),
+                b.readResourceLocation(), b.readFloat(), b.readUtf(), b.readVarInt(), b.readVarInt(),
+                b.readVarInt(), b.readVarInt(), b.readVarInt()));
+        List<Candidate> villagers = readList(buf, b -> new Candidate(b.readUUID(), b.readUtf(),
+                b.readResourceLocation(), b.readVarInt()));
+        List<Animal> animals = readList(buf, b -> new Animal(b.readUUID(), b.readUtf(), b.readBoolean(),
+                b.readVarInt(), b.readUtf()));
+        List<StockLine> stock = readList(buf, DiplomacySyncPayload::readStock);
+        UUID shopVillage = buf.readUUID();
+        List<StockLine> shopStock = readList(buf, DiplomacySyncPayload::readStock);
+        List<TripLine> trips = readList(buf, b -> new TripLine(b.readUUID(), b.readBoolean(), b.readUtf(),
+                b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean()));
+        List<String> reports = readList(buf, b -> b.readUtf());
+        return new DiplomacySyncPayload(villageName, bank, minVillagers, destinations, villagers, animals, stock,
+                shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean());
+    }
+
+    private static void writeStock(RegistryFriendlyByteBuf buf, StockLine line) {
+        ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, line.stack().copyWithCount(1));
+        buf.writeVarInt(line.count());
+    }
+
+    private static StockLine readStock(RegistryFriendlyByteBuf buf) {
+        return new StockLine(ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readVarInt());
+    }
+
+    private static <T> void writeList(RegistryFriendlyByteBuf buf, List<T> list, int max,
+                                      BiConsumer<RegistryFriendlyByteBuf, T> writer) {
+        int size = Math.min(max, list.size());
+        buf.writeVarInt(size);
+        for (int i = 0; i < size; i++) {
+            writer.accept(buf, list.get(i));
+        }
+    }
+
+    private static <T> List<T> readList(RegistryFriendlyByteBuf buf, Function<RegistryFriendlyByteBuf, T> reader) {
+        int size = buf.readVarInt();
+        List<T> out = new ArrayList<>();
+        for (int i = 0; i < size; i++) {
+            out.add(reader.apply(buf));
+        }
+        return out;
+    }
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+
+    public static void handleClient(DiplomacySyncPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (context.player() != null && context.player().containerMenu instanceof DiplomacyMenu menu) {
+                menu.applyClientSync(payload);
+            }
+        });
+    }
+}

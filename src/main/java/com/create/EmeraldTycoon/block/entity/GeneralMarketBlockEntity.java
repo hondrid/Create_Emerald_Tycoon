@@ -55,7 +55,11 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         }
         blockEntity.tickCooldown = 0;
 
-        VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
+        VillageEconomySaveData saveData = VillageEconomySaveData.get(serverLevel);
+        saveData.registerMarketPos(pos);
+        if (blockEntity.villageId != null && serverLevel.dimension() == Level.OVERWORLD) {
+            saveData.recordMarketVillage(pos, blockEntity.villageId);
+        }
     }
 
     @Nullable

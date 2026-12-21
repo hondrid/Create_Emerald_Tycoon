@@ -82,6 +82,14 @@ public final class PriceCatalog {
         return CACHE.computeIfAbsent(item, PriceCatalog::compute);
     }
 
+    /**
+     * The only item classifier; use this everywhere a category is needed. Order:
+     * <ol>
+     *   <li>a rule in the price files (the category is the file it is in)</li>
+     *   <li>the emeraldtycoon:market_food / market_resources / market_goods item tags</li>
+     *   <li>anything edible is food, common material tags are resources, the rest is goods</li>
+     * </ol>
+     */
     public static MarketCategory categoryOf(ItemStack stack) {
         return resolve(stack).category();
     }
@@ -221,7 +229,7 @@ public final class PriceCatalog {
     }
 
     private static MarketCategory inferCategory(ItemStack s) {
-        // Explicit emeraldtycoon:market_* tags always win
+        // The mod's own tags beat the guesses below
         for (MarketCategory category : MarketCategory.values()) {
             if (s.is(category.tag())) {
                 return category;

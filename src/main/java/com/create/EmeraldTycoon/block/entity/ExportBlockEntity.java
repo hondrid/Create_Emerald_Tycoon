@@ -2,37 +2,42 @@ package com.create.EmeraldTycoon.block.entity;
 
 import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
+import com.create.EmeraldTycoon.economy.ItemData;
 import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.MarketPricingEngine;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
-import com.create.EmeraldTycoon.economy.VillageNeeds;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
+import com.create.EmeraldTycoon.registry.ModBlockTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.Containers;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
+import net.neoforged.neoforge.items.ItemStackHandler;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Optional;
 
 public class ExportBlockEntity extends BlockEntity {
     public static final int FILTER_SLOTS = 9;
@@ -43,6 +48,18 @@ public class ExportBlockEntity extends BlockEntity {
     private final NonNullList<ItemStack> filterItems = NonNullList.withSize(FILTER_SLOTS, ItemStack.EMPTY);
     private final int[] filterAmounts = new int[FILTER_SLOTS];
     private final CoinInventory coins = new CoinInventory(this::setChanged);
+
+    /**
+     * Bought goods waiting for a funnel, chute or hopper, one slot per filter. Funnels only look at
+     * slots that already hold something, so the purchase has to happen before they ask.
+     */
+    private final ItemStackHandler output = new ItemStackHandler(FILTER_SLOTS) {
+        @Override
+        protected void onContentsChanged(int slot) {
+            setChanged();
+        }
+    };
+    private final AutomationItemHandler automation = AutomationItemHandler.forExport(coins, output);
 
     @Nullable
     private BlockPos linkedMarketPos;
@@ -87,10 +104,15 @@ public class ExportBlockEntity extends BlockEntity {
     }
 
     private void pushFilteredItemsToAttachedInventory(ServerLevel level, BlockState state) {
-        Direction facing = state.getValue(ExportBlock.FACING);
-        IItemHandler targetHandler = MarketLinkHelper.findAttachedInventory(level, worldPosition, facing);
-        if (targetHandler == null) {
+        // A mounted funnel (or hopper/chute below) wins over pushing into a touching inventory
+        boolean pulled = hasAttachedExtractor(level);
+        IItemHandler targetHandler = pulled ? null : MarketLinkHelper.findAttachedInventory(
+                level, worldPosition, state.getValue(ExportBlock.FACING));
+        if (!pulled && targetHandler == null) {
             return;
+        }
+        if (targetHandler != null) {
+            emptyOutputInto(targetHandler);
         }
 
         GeneralMarketBlockEntity marketBE = MarketLinkHelper.resolveMarket(level, linkedMarketPos, worldPosition);
@@ -112,52 +134,122 @@ public class ExportBlockEntity extends BlockEntity {
         }
 
         MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(worldPosition));
-        Map<VillagerProfession, Integer> census = economy != null && marketBE != null
-                ? VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos())
-                : Map.of();
+        Map<VillagerProfession, Integer> census = VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos());
 
         for (int slot = 0; slot < FILTER_SLOTS; slot++) {
             ItemStack filter = filterItems.get(slot);
-            if (filter.isEmpty()) {
+            if (filter.isEmpty() || (pulled && !output.getStackInSlot(slot).isEmpty())) {
                 continue;
             }
 
-            int requestedAmount = Mth.clamp(filterAmounts[slot], MIN_EXPORT_AMOUNT, Math.min(MAX_EXPORT_AMOUNT, filter.getMaxStackSize()));
-            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(filter.getItem());
+            for (ItemStack goods : economy.stockedStacks(filter.getItem())) {
+                if (!ItemData.matchesFilter(goods, filter)) {
+                    continue;
+                }
 
-            int availableStock = economy.getItemStock(itemId);
-            if (availableStock <= 0) {
-                continue;
-            }
+                int requestedAmount = Mth.clamp(filterAmounts[slot], MIN_EXPORT_AMOUNT, Math.min(MAX_EXPORT_AMOUNT, goods.getMaxStackSize()));
+                int candidateCount = Math.min(requestedAmount, economy.getStackCount(goods));
+                while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
+                        economy, goods, candidateCount, biomeMults, census) > coins.totalFragments()) {
+                    candidateCount--;
+                }
+                if (candidateCount <= 0) {
+                    continue;
+                }
 
-            int candidateCount = Math.min(requestedAmount, availableStock);
-            while (candidateCount > 0 && MarketPricingEngine.calculateExportTotalFragments(
-                    economy, filter, candidateCount, biomeMults, census) > coins.totalFragments()) {
-                candidateCount--;
-            }
-            if (candidateCount <= 0) {
-                continue;
-            }
+                int acceptedCount = pulled ? candidateCount : candidateCount - ItemHandlerHelper
+                        .insertItemStacked(targetHandler, goods.copyWithCount(candidateCount), true).getCount();
+                if (acceptedCount <= 0) {
+                    continue;
+                }
 
-            ItemStack toInsert = filter.copyWithCount(candidateCount);
-            ItemStack remainder = ItemHandlerHelper.insertItemStacked(targetHandler, toInsert, true);
-            int acceptedCount = candidateCount - remainder.getCount();
-            if (acceptedCount <= 0) {
-                continue;
-            }
-
-            long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, filter, acceptedCount, biomeMults, census);
-            if (coins.spend(totalCost) && economy.removeItemStock(itemId, acceptedCount)) {
+                long totalCost = MarketPricingEngine.calculateExportTotalFragments(economy, goods, acceptedCount, biomeMults, census);
+                if (!coins.spend(totalCost)) {
+                    continue;
+                }
+                if (!economy.removeStack(goods, acceptedCount)) {
+                    coins.add(totalCost);
+                    continue;
+                }
                 economy.addEmeraldFragments(totalCost);
-                ItemHandlerHelper.insertItemStacked(targetHandler, filter.copyWithCount(acceptedCount), false);
+
+                ItemStack bought = goods.copyWithCount(acceptedCount);
+                if (pulled) {
+                    output.setStackInSlot(slot, bought);
+                } else {
+                    ItemStack left = ItemHandlerHelper.insertItemStacked(targetHandler, bought, false);
+                    if (!left.isEmpty()) { // the inventory changed under us; never delete paid goods
+                        Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY() + 1, worldPosition.getZ(), left);
+                    }
+                }
                 VillageEconomySaveData.get(level).markEconomyDirty();
                 EconomyDatabaseManager.syncVillageToDatabase(economy);
+                break; // one purchase per filter slot each cycle
             }
         }
     }
 
+    /** Goods bought for a funnel that has since been removed move into the attached inventory. */
+    private void emptyOutputInto(IItemHandler target) {
+        for (int slot = 0; slot < output.getSlots(); slot++) {
+            ItemStack waiting = output.getStackInSlot(slot);
+            if (!waiting.isEmpty()) {
+                output.setStackInSlot(slot, ItemHandlerHelper.insertItemStacked(target, waiting.copy(), false));
+            }
+        }
+    }
+
+    private boolean hasAttachedExtractor(ServerLevel level) {
+        for (Direction dir : Direction.values()) {
+            BlockPos neighbor = worldPosition.relative(dir);
+            if (!level.isLoaded(neighbor)) continue;
+            BlockState state = level.getBlockState(neighbor);
+            if (dir == Direction.DOWN && state.is(ModBlockTags.EXPORT_PULLERS_BELOW) && isSwitchedOn(state)) {
+                return true;
+            }
+            if (state.is(ModBlockTags.EXPORT_FUNNELS) && isSwitchedOn(state) && takesFrom(state, dir)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSwitchedOn(BlockState state) {
+        if (state.getBlock() instanceof HopperBlock) {
+            return state.getValue(HopperBlock.ENABLED);
+        }
+        return !state.getOptionalValue(BlockStateProperties.POWERED).orElse(false);
+    }
+
+    /**
+     * True when a funnel at {@code worldPosition.relative(dir)} is mounted on this block and set to
+     * take items out. Reads Create's block state by property name, so Create isn't a dependency.
+     */
+    private static boolean takesFrom(BlockState funnel, Direction dir) {
+        Optional<Direction> facing = funnel.getOptionalValue(BlockStateProperties.FACING)
+                .or(() -> funnel.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING));
+        if (facing.isEmpty() || facing.get() != dir) {
+            return false;
+        }
+        Property<?> extracting = funnel.getBlock().getStateDefinition().getProperty("extracting");
+        if (extracting != null && !Boolean.TRUE.equals(funnel.getValue(extracting))) {
+            return false;
+        }
+        // Belt funnels: "pulling" means it takes from the belt, into the block
+        Property<?> shape = funnel.getBlock().getStateDefinition().getProperty("shape");
+        return shape == null || !"pulling".equalsIgnoreCase(String.valueOf(funnel.getValue(shape)));
+    }
+
     public CoinInventory getCoins() {
         return coins;
+    }
+
+    public ItemStackHandler getOutput() {
+        return output;
+    }
+
+    public IItemHandler getAutomationHandler() {
+        return automation;
     }
 
     public boolean isLinked(ServerLevel level) {
@@ -172,7 +264,7 @@ public class ExportBlockEntity extends BlockEntity {
 
     public void setFilterItem(int slot, ItemStack stack) {
         if (slot < 0 || slot >= FILTER_SLOTS) return;
-        filterItems.set(slot, stack.isEmpty() || VillageNeeds.isCurrency(stack) ? ItemStack.EMPTY : new ItemStack(stack.getItem()));
+        filterItems.set(slot, ItemData.filterGhost(stack));
         filterAmounts[slot] = MIN_EXPORT_AMOUNT; // a new filter starts at 1
         setChanged();
     }
@@ -236,6 +328,7 @@ public class ExportBlockEntity extends BlockEntity {
         tag.putLong("LocalFallbackFragments", localFallbackFragments);
         tag.putIntArray("FilterAmounts", filterAmounts);
         tag.put("Coins", coins.serializeNBT(registries));
+        tag.put("Output", output.serializeNBT(registries));
 
         ListTag filterList = new ListTag();
         for (int i = 0; i < FILTER_SLOTS; i++) {
@@ -257,6 +350,9 @@ public class ExportBlockEntity extends BlockEntity {
         this.localFallbackFragments = Math.max(0L, tag.getLong("LocalFallbackFragments"));
         if (tag.contains("Coins")) {
             coins.deserializeNBT(registries, tag.getCompound("Coins"));
+        }
+        if (tag.contains("Output")) {
+            output.deserializeNBT(registries, tag.getCompound("Output"));
         }
 
         Arrays.fill(this.filterAmounts, MIN_EXPORT_AMOUNT);

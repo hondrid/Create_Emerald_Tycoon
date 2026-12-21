@@ -1,6 +1,7 @@
 package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.diplomacy.Travellers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -69,7 +70,8 @@ public final class VillagerRoster {
     public static List<Villager> nearby(ServerLevel level, BlockPos center) {
         double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
         AABB box = new AABB(center).inflate(radius);
-        return level.getEntitiesOfClass(Villager.class, box, v -> v.isAlive() && !v.isBaby());
+        return level.getEntitiesOfClass(Villager.class, box,
+                v -> v.isAlive() && !v.isBaby() && !Travellers.isTraveller(v));
     }
 
     public static List<VillagerInfo> build(ServerLevel level, BlockPos center) {
@@ -131,7 +133,8 @@ public final class VillagerRoster {
     /** Looks a villager up by UUID and checks it is alive and still within the market's census radius. */
     @Nullable
     public static Villager find(ServerLevel level, BlockPos center, UUID id) {
-        if (level.getEntity(id) instanceof Villager villager && villager.isAlive() && !villager.isBaby()) {
+        if (level.getEntity(id) instanceof Villager villager && villager.isAlive() && !villager.isBaby()
+                && !Travellers.isTraveller(villager)) {
             double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
             if (villager.blockPosition().distSqr(center) <= radius * radius) {
             	ensureNamed(villager);
