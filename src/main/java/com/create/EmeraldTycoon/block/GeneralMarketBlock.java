@@ -8,6 +8,7 @@ import com.create.EmeraldTycoon.economy.MarketCategory;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
@@ -70,6 +71,7 @@ public class GeneralMarketBlock extends BaseEntityBlock {
         {
             VillageEconomySaveData.get(serverLevel).registerMarketPos(pos);
             BlockPos linked = marketBE.linkNearestBell(serverLevel);
+            VillagerRoster.nearby(serverLevel, pos).forEach(VillagerRoster::ensureNamed);
             if (placer instanceof ServerPlayer player) {
                 if (linked != null) {
                 	

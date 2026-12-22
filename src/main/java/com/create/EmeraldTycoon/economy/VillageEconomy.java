@@ -80,6 +80,9 @@ public class VillageEconomy {
     private int lastUpdatedDay;
     private int villagerCount;
     private int bedCount;
+    // Worked out from the villagers at each census, so they are not stored with the village
+    private float healthPenalty;
+    private float foodBonus;
     
     private Map<ResourceLocation, Integer> needTargets = Map.of();
     private long needsTick = -1L;
@@ -328,6 +331,19 @@ public class VillageEconomy {
     public void setComfortMultiplier(float comfortMultiplier) {
         this.comfortMultiplier = Math.max(0.1f, comfortMultiplier);
         setDirty();
+    }
+
+    public float getHealthPenalty() {
+        return healthPenalty;
+    }
+
+    public float getFoodBonus() {
+        return foodBonus;
+    }
+
+    public void setCareModifiers(float healthPenalty, float foodBonus) {
+        this.healthPenalty = healthPenalty;
+        this.foodBonus = foodBonus;
     }
 
     public MoodState getMoodState() {

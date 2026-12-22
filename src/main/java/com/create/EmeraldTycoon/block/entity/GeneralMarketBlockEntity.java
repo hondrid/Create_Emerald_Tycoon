@@ -1,9 +1,11 @@
 package com.create.EmeraldTycoon.block.entity;
 
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
+import com.create.EmeraldTycoon.economy.VillagerCare;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
@@ -55,10 +57,20 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         }
         blockEntity.tickCooldown = 0;
 
+        // Newcomers (grown up, cured, moved in or loaded late) get their names here
+        VillagerRoster.nearby(serverLevel, pos).forEach(VillagerRoster::ensureNamed);
+
         VillageEconomySaveData saveData = VillageEconomySaveData.get(serverLevel);
         saveData.registerMarketPos(pos);
         if (blockEntity.villageId != null && serverLevel.dimension() == Level.OVERWORLD) {
             saveData.recordMarketVillage(pos, blockEntity.villageId);
+        }
+
+        if (blockEntity.villageId != null) {
+            VillageEconomy economy = saveData.getEconomy(blockEntity.villageId);
+            if (economy != null) {
+                VillagerCare.litter(serverLevel, pos, economy, HOUSEKEEPING_INTERVAL_TICKS);
+            }
         }
     }
 

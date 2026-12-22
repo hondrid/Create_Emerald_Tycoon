@@ -61,6 +61,31 @@ public final class JobPlanner {
         return toEntries(sum);
     }
 
+    /** Like {@link #needs} but without the everyday food, which is served as a meal. */
+    public static List<ProfessionTables.Entry> needsBesidesMeals(Villager villager, Plan plan) {
+        Map<Item, Double> sum = new LinkedHashMap<>();
+        add(sum, nonFoodUpkeep(villager), 1.0);
+        if (!plan.idle()) {
+            add(sum, ProfessionTables.suppliesFor(villager), 1.0);
+            add(sum, plan.product().inputs(), 1.0);
+        }
+        return toEntries(sum);
+    }
+
+    /** Like {@link #expectedNeeds} but without the everyday food. */
+    public static List<ProfessionTables.Entry> expectedNeedsBesidesMeals(VillageEconomy economy, Villager villager) {
+        Map<Item, Double> sum = new LinkedHashMap<>();
+        add(sum, nonFoodUpkeep(villager), 1.0);
+        add(sum, jobNeeds(economy, villager), 1.0);
+        return toEntries(sum);
+    }
+
+    private static List<ProfessionTables.Entry> nonFoodUpkeep(Villager villager) {
+        return ProfessionTables.upkeep(villager).stream()
+                .filter(e -> VillagerCare.foodTier(e.item()) == 0)
+                .toList();
+    }
+
     /** What the villager needs whatever they do (food). */
     public static List<ProfessionTables.Entry> upkeepNeeds(Villager villager) {
         Map<Item, Double> sum = new LinkedHashMap<>();

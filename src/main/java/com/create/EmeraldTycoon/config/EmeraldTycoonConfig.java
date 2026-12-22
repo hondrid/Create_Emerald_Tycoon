@@ -123,6 +123,35 @@ public final class EmeraldTycoonConfig
             .comment("Only tamed horses, mules and other transport animals can join a caravan or migration.")
             .define("caravanNeedsTamedAnimals", true);
 
+    public static final ModConfigSpec.DoubleValue HEALTH_COMFORT_PENALTY = BUILDER
+            .comment("Comfort lost each day if every villager were at 0 health. Scales with the health they are missing.")
+            .defineInRange("healthComfortPenalty", 0.40, 0.0, 1.0);
+
+    public static final ModConfigSpec.DoubleValue FOOD_TIER2_COMFORT = BUILDER
+            .comment("Comfort added when every villager ate a tier 2 food today.")
+            .defineInRange("foodTier2Comfort", 0.07, 0.0, 1.0);
+
+    public static final ModConfigSpec.DoubleValue FOOD_TIER3_COMFORT = BUILDER
+            .comment("Comfort added when every villager ate a tier 3 food today.")
+            .defineInRange("foodTier3Comfort", 0.15, 0.0, 1.0);
+
+    public static final ModConfigSpec.IntValue REJUVENATION_SECONDS = BUILDER
+            .comment("Length of the daily Regeneration a fed, hurt villager gets. The food tier sets its level (I to III).",
+                    "At 10 seconds that heals about 4, 8 or 16 health. 0 disables.")
+            .defineInRange("rejuvenationSeconds", 10, 0, 120);
+
+    public static final ModConfigSpec.DoubleValue LITTER_COMFORT_THRESHOLD = BUILDER
+            .comment("Villagers whose personal comfort (Chronicle page) is below this may litter.")
+            .defineInRange("litterComfortThreshold", 0.90, 0.0, 2.0);
+
+    public static final ModConfigSpec.DoubleValue LITTER_PER_DAY = BUILDER
+            .comment("Average times per day an unhappy villager drops litter. 0 disables.")
+            .defineInRange("litterPerDay", 2.0, 0.0, 100.0);
+
+    public static final ModConfigSpec.IntValue LITTER_MAX_ITEMS = BUILDER
+            .comment("No more litter appears while this many litter stacks are lying around the village.")
+            .defineInRange("litterMaxStacks", 32, 1, 512);
+
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();
 

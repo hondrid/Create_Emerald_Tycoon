@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.economy;
 
+import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,7 +20,7 @@ import java.util.UUID;
 /**
  * Builds the "Chronicle" page for one villager: a personal comfort score made of live thoughts
  * (supplies, bed, workstation, village mood) plus the saved diary.
- * Personal comfort is informational for now; the village-wide comfort multiplier still drives prices.
+ * Personal comfort decides who litters; the village-wide comfort multiplier still drives prices.
  */
 public final class VillagerProfiler {
     private VillagerProfiler() {}
@@ -50,6 +51,32 @@ public final class VillagerProfiler {
             return null;
         }
 
+        List<Thought> thoughts = thoughts(economy, villager);
+
+        float comfort = score(thoughts);
+        if (thoughts.size() > MAX_THOUGHTS) {
+            thoughts = new ArrayList<>(thoughts.subList(0, MAX_THOUGHTS));
+        }
+
+        VillagerProfession profession = villager.getVillagerData().getProfession();
+        VillagerLog.flush();
+        List<LogLine> log = EconomyDatabaseManager.getVillagerLog(villagerId, MAX_LOG);
+
+        return new Profile(
+                villagerId,
+                VillagerNames.nameFor(villagerId),
+                BuiltInRegistries.VILLAGER_PROFESSION.getKey(profession),
+                villager.getVillagerData().getLevel(),
+                villager.getVillagerXp(),
+                comfort,
+                moodLabel(comfort),
+                thoughts,
+                log
+        );
+    }
+
+    /** Everything on this villager's mind right now; {@link #score} adds it up. */
+    private static List<Thought> thoughts(VillageEconomy economy, Villager villager) {
         List<Thought> thoughts = new ArrayList<>();
         float villageComfort = economy.getComfortMultiplier();
         thoughts.add(new Thought(
@@ -66,7 +93,7 @@ public final class VillagerProfiler {
         double weight = 0.0;
         double met = 0.0;
         List<String> missing = new ArrayList<>();
-        for (ProfessionTables.Entry need : JobPlanner.expectedNeeds(economy, villager)) {
+        for (ProfessionTables.Entry need : JobPlanner.expectedNeedsBesidesMeals(economy, villager)) {
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(need.item());
             double fill = Math.min(1.0, economy.getItemStock(id) / Math.max(1.0, Math.ceil(need.amount())));
             weight += need.amount();
@@ -78,12 +105,28 @@ public final class VillagerProfiler {
         if (weight > 0.0) {
             double satisfaction = met / weight;
             if (satisfaction >= 0.999) {
-                thoughts.add(new Thought(resting ? "Has enough to eat" : "Has everything they need to work", 0.10f));
+                thoughts.add(new Thought(resting ? "Has everything they need" : "Has everything they need to work", 0.10f));
             } else if (satisfaction >= 0.5) {
                 thoughts.add(new Thought("Short of " + String.join(", ", missing), -0.05f));
             } else {
                 thoughts.add(new Thought("Going without " + String.join(", ", missing), -0.20f));
             }
+        }
+
+        // Health and today's meal
+        float missingHealth = VillagerCare.missingHealth(villager);
+        if (missingHealth > 0.0f) {
+            thoughts.add(new Thought(
+                    String.format(Locale.ROOT, "Is hurt (%.0f of %.0f health)",
+                            villager.getHealth(), villager.getMaxHealth()),
+                    -missingHealth * EmeraldTycoonConfig.HEALTH_COMFORT_PENALTY.get().floatValue()));
+        }
+        int mealTier = VillagerCare.lastMealTier(villager);
+        if (mealTier == 0) {
+            thoughts.add(new Thought("Had nothing to eat today", -0.15f));
+        } else if (mealTier > 0) {
+            String meal = mealTier >= 3 ? "Ate a fine meal" : mealTier == 2 ? "Ate a good meal" : "Ate a plain meal";
+            thoughts.add(new Thought(meal, VillagerCare.mealBonus(mealTier)));
         }
 
         // Housing
@@ -115,30 +158,20 @@ public final class VillagerProfiler {
             case VIOLENT_RIOT -> thoughts.add(new Thought("Caught up in violent unrest", -0.30f));
             default -> { }
         }
+        return thoughts;
+    }
 
+    private static float score(List<Thought> thoughts) {
         float comfort = 1.0f;
         for (Thought thought : thoughts) {
             comfort += thought.delta();
         }
-        comfort = Mth.clamp(comfort, 0.10f, 2.00f);
-        if (thoughts.size() > MAX_THOUGHTS) {
-            thoughts = new ArrayList<>(thoughts.subList(0, MAX_THOUGHTS));
-        }
+        return Mth.clamp(comfort, 0.10f, 2.00f);
+    }
 
-        VillagerLog.flush();
-        List<LogLine> log = EconomyDatabaseManager.getVillagerLog(villagerId, MAX_LOG);
-
-        return new Profile(
-                villagerId,
-                VillagerNames.nameFor(villagerId),
-                BuiltInRegistries.VILLAGER_PROFESSION.getKey(profession),
-                villager.getVillagerData().getLevel(),
-                villager.getVillagerXp(),
-                comfort,
-                moodLabel(comfort),
-                thoughts,
-                log
-        );
+    /** The comfort score shown on the Chronicle page, without loading the diary. */
+    public static float personalComfort(VillageEconomy economy, Villager villager) {
+        return score(thoughts(economy, villager));
     }
 
     public static String moodLabel(float comfort) {

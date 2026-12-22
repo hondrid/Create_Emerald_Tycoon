@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import net.minecraft.Util;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -11,6 +12,7 @@ import net.minecraft.world.item.Item;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,17 +31,18 @@ public final class DailyVillageEconomy {
             VillageEconomy economy,
             List<Villager> villagers,
             MarketCategory.BiomeMultipliers biome,
-            int day
+            int day,
+            boolean today
     ) {
         RandomSource random = level.random;
 
-        // 0. Decide today's job for everyone. Food is always needed; supplies and inputs only when working
+        // 0. Decide today's job for everyone. Supplies and inputs are only needed when working
         Map<Villager, JobPlanner.Plan> plans = new LinkedHashMap<>();
         Map<Villager, List<ProfessionTables.Entry>> needsOf = new HashMap<>();
         Map<Item, Double> demand = new HashMap<>();
         for (Villager villager : villagers) {
             JobPlanner.Plan plan = JobPlanner.plan(economy, villager, random);
-            List<ProfessionTables.Entry> needs = JobPlanner.needs(villager, plan);
+            List<ProfessionTables.Entry> needs = JobPlanner.needsBesidesMeals(villager, plan);
             plans.put(villager, plan);
             needsOf.put(villager, needs);
             for (ProfessionTables.Entry need : needs) {
@@ -60,18 +63,32 @@ public final class DailyVillageEconomy {
             filled.put(item, units > 0 ? (double) taken / units : (stock > 0 ? 1.0 : 0.0));
         });
 
+        // 1b. Meals, after job inputs so nobody eats what a butcher was about to cook. Wounds are noted first,
+        // then the worst hurt eat first and so get the best food
+        List<Villager> diners = new ArrayList<>(villagers);
+        Util.shuffle(diners, random);
+        diners.sort(Comparator.comparingDouble((Villager v) -> VillagerCare.missingHealth(v)).reversed());
+        Map<Villager, VillagerCare.Meal> meals = new HashMap<>();
+        for (Villager villager : diners) {
+            VillagerCare.recordInjury(villager);
+            VillagerCare.Meal meal = VillagerCare.serveMeal(economy, villager);
+            meals.put(villager, meal);
+            VillagerCare.rejuvenate(villager, meal.tier(), today);
+        }
+
         double subsistence = EmeraldTycoonConfig.SUBSISTENCE_OUTPUT.get();
         int cap = EmeraldTycoonConfig.PRODUCTION_STOCK_CAP.get();
 
         // 2. Each working villager produces according to how well supplied they were
         for (Villager villager : villagers) {
+            VillagerCare.Meal meal = meals.get(villager);
             if (ProfessionTables.producedBy(villager).isEmpty()) {
                 continue; // unemployed and nitwits only consume
             }
             JobPlanner.Plan plan = plans.get(villager);
             List<ProfessionTables.Entry> needs = needsOf.get(villager);
-            double weight = 0.0;
-            double met = 0.0;
+            double weight = meal.wanted();
+            double met = meal.eaten();
             for (ProfessionTables.Entry need : needs) {
                 weight += need.amount();
                 met += need.amount() * filled.getOrDefault(need.item(), 0.0);
@@ -81,7 +98,7 @@ public final class DailyVillageEconomy {
 
             if (plan.idle()) {
                 // Resting: no output, wages or XP, and only the every-day needs were used
-                writeDiary(economy, villager, day, plan, null, 0L, needs, filled, levelBefore);
+                writeDiary(economy, villager, day, plan, null, 0L, needs, filled, meal, levelBefore);
                 continue;
             }
 
@@ -108,14 +125,14 @@ public final class DailyVillageEconomy {
                 addXp(villager, randomRound(EmeraldTycoonConfig.DAILY_VILLAGER_XP.get() * satisfaction, random));
             }
 
-            writeDiary(economy, villager, day, plan, made, wage, needs, filled, levelBefore);
+            writeDiary(economy, villager, day, plan, made, wage, needs, filled, meal, levelBefore);
         }
 
         // 3. Crafting requests from players: villagers work on them on top of their normal job
         CraftingRequests.processDay(level, economy, villagers, day);
     }
 
-    /** Up to three diary lines per working villager per day. {@code made} is null when nothing was produced. */
+    /** Up to four diary lines per working villager per day. {@code made} is null when nothing was produced. */
     private static void writeDiary(
             VillageEconomy economy,
             Villager villager,
@@ -125,6 +142,7 @@ public final class DailyVillageEconomy {
             long wage,
             List<ProfessionTables.Entry> needs,
             Map<Item, Double> filled,
+            VillagerCare.Meal meal,
             int levelBefore
     ) {
         UUID village = economy.getVillageId();
@@ -138,7 +156,13 @@ public final class DailyVillageEconomy {
                     ? "Had a slow day, but still earned " + wage + "f."
                     : "Had a slow day with nothing to show for it.");
         }
+        if (meal.best() != null) {
+            VillagerLog.add(village, who, day, "Ate " + meal.best().getDescription().getString() + ".");
+        }
         List<String> lacking = new ArrayList<>();
+        if (meal.eaten() < meal.wanted()) {
+            lacking.add("food");
+        }
         for (ProfessionTables.Entry need : needs) {
             if (filled.getOrDefault(need.item(), 0.0) < 1.0 && lacking.size() < 3) {
                 lacking.add(need.item().getDescription().getString());

@@ -11,6 +11,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.ChunkPos;
@@ -83,6 +84,7 @@ public final class VillageMarketUpdater {
         economy.setVillagerCount(villagers);
         economy.setBedCount(scanBedCount(level, marketPos));
         VillageNeeds.refreshIfStale(level, marketPos, economy);
+        VillagerCare.updateVillageModifiers(economy, VillagerRoster.nearby(level, marketPos));
         if (level.dimension() == Level.OVERWORLD) {
             saveData.recordMarketCensus(marketPos, economy.getVillageId(),
                     Travellers.transportAnimals(level, marketPos).size(), economy.getNeedTargets());
@@ -95,8 +97,10 @@ public final class VillageMarketUpdater {
                 int days = Math.min(elapsedDays, EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get());
                 List<Villager> workers = VillagerRoster.nearby(level, marketPos);
                 for (int d = 0; d < days; d++) {
-                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults, currentDay - days + d + 1);
+                    DailyVillageEconomy.simulateDay(level, economy, workers, biomeMults, currentDay - days + d + 1,
+                            d == days - 1);
                 }
+                VillagerCare.updateVillageModifiers(economy, workers);
             }
             economy.setLastUpdatedDay(currentDay);
 
@@ -153,6 +157,7 @@ public final class VillageMarketUpdater {
         float newComfort = MarketPricingEngine.calculateComfortMultiplier(
                 totalFood, totalStock, totalVillagers, bedCount
         );
+        newComfort = Mth.clamp(newComfort + economy.getFoodBonus() - economy.getHealthPenalty(), 0.50f, 1.60f);
         economy.setComfortMultiplier(newComfort);
 
         int currentDay = (int) (level.getDayTime() / 24000L);

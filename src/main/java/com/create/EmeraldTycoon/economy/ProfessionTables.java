@@ -146,7 +146,7 @@ public final class ProfessionTables {
         if (Files.exists(target)) {
             return;
         }
-        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_jobs/" + name + ".json";
+        String resource = "/assets/" + EmeraldTycoonMain.MODID + "/default_professions/" + name + ".json";
         try (InputStream in = ProfessionTables.class.getResourceAsStream(resource)) {
             if (in != null) {
                 Files.copy(in, target);
