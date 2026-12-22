@@ -6,6 +6,7 @@ import com.create.EmeraldTycoon.block.ExportBlock;
 import com.create.EmeraldTycoon.block.GeneralMarketBlock;
 import com.create.EmeraldTycoon.block.ImportBlock;
 import com.create.EmeraldTycoon.block.ManagementBlock;
+import com.create.EmeraldTycoon.block.MarkerBlock;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -70,6 +71,23 @@ public final class ModBlocks {
                     .mapColor(MapColor.WOOD)
                     .instrument(NoteBlockInstrument.BASS)
                     .strength(2.5f, 6.0f)
+                    .sound(SoundType.WOOD))
+    );
+
+    public static final DeferredBlock<MarkerBlock> CARAVAN_WAYPOINT = registerBlockWithItem(
+            "caravan_waypoint",
+            props -> new MarkerBlock(MarkerBlock.Kind.WAYPOINT, props
+                    .mapColor(MapColor.STONE)
+                    .strength(2.0f, 6.0f)
+                    .sound(SoundType.STONE))
+    );
+
+    public static final DeferredBlock<MarkerBlock> INN_MARKER = registerBlockWithItem(
+            "inn_marker",
+            props -> new MarkerBlock(MarkerBlock.Kind.INN, props
+                    .mapColor(MapColor.WOOD)
+                    .instrument(NoteBlockInstrument.BASS)
+                    .strength(2.0f, 6.0f)
                     .sound(SoundType.WOOD))
     );
 

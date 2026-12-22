@@ -49,6 +49,8 @@ public class EmeraldTycoonMain {
             event.accept(ModBlocks.EXPORT_BLOCK);
             event.accept(ModBlocks.MANAGEMENT_BLOCK);
             event.accept(ModBlocks.DIPLOMACY_BLOCK);
+            event.accept(ModBlocks.CARAVAN_WAYPOINT);
+            event.accept(ModBlocks.INN_MARKER);
         } else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
             event.accept(ModItems.EMERALD_FRAGMENT);
             event.accept(ModItems.ENCHANTED_EMERALD_BLOCK);

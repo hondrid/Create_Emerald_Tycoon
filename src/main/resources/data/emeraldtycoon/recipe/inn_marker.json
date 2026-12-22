@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " L ",
+    "PBP",
+    "PPP"
+  ],
+  "key": {
+    "L": {
+      "item": "minecraft:lantern"
+    },
+    "B": {
+      "tag": "minecraft:beds"
+    },
+    "P": {
+      "tag": "minecraft:planks"
+    }
+  },
+  "result": {
+    "id": "emeraldtycoon:inn_marker",
+    "count": 1
+  }
+}

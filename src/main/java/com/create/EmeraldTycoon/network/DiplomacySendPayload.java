@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.diplomacy.DiplomacyService;
 import com.create.EmeraldTycoon.menu.DiplomacyMenu;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -16,7 +17,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Client -> server: the finished order for a caravan or a migration. */
+/**
+ * Client -> server: the finished order for a caravan or a migration. {@code train} only counts with
+ * {@code byTrain}, and is {@link DiplomacyActionPayload#NONE} for any train on the line.
+ */
 public record DiplomacySendPayload(
         boolean caravan,
         UUID destination,
@@ -24,13 +28,17 @@ public record DiplomacySendPayload(
         List<UUID> animals,
         List<StockLine> cargo,
         int emeralds,
-        List<StockLine> wants
+        List<StockLine> wants,
+        List<BlockPos> route,
+        boolean byTrain,
+        UUID train
 ) implements CustomPacketPayload {
 
     public static final int MAX_VILLAGERS = 16;
     public static final int MAX_ANIMALS = 8;
     public static final int MAX_CARGO_LINES = 27;
     public static final int MAX_WANT_LINES = 9;
+    public static final int MAX_ROUTE_POINTS = 16;
 
     public static final Type<DiplomacySendPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "diplomacy_send"));
@@ -46,12 +54,25 @@ public record DiplomacySendPayload(
         writeLines(buf, p.cargo, MAX_CARGO_LINES);
         buf.writeVarInt(p.emeralds);
         writeLines(buf, p.wants, MAX_WANT_LINES);
+        int points = Math.min(MAX_ROUTE_POINTS, p.route.size());
+        buf.writeVarInt(points);
+        for (int i = 0; i < points; i++) buf.writeBlockPos(p.route.get(i));
+        buf.writeBoolean(p.byTrain);
+        buf.writeUUID(p.train);
     }
 
     private static DiplomacySendPayload read(RegistryFriendlyByteBuf buf) {
         return new DiplomacySendPayload(buf.readBoolean(), buf.readUUID(),
                 readIds(buf, MAX_VILLAGERS), readIds(buf, MAX_ANIMALS),
-                readLines(buf, MAX_CARGO_LINES), buf.readVarInt(), readLines(buf, MAX_WANT_LINES));
+                readLines(buf, MAX_CARGO_LINES), buf.readVarInt(), readLines(buf, MAX_WANT_LINES), readRoute(buf),
+                buf.readBoolean(), buf.readUUID());
+    }
+
+    private static List<BlockPos> readRoute(RegistryFriendlyByteBuf buf) {
+        int size = Math.min(MAX_ROUTE_POINTS, buf.readVarInt());
+        List<BlockPos> out = new ArrayList<>();
+        for (int i = 0; i < size; i++) out.add(buf.readBlockPos());
+        return out;
     }
 
     private static void writeIds(RegistryFriendlyByteBuf buf, List<UUID> ids, int max) {

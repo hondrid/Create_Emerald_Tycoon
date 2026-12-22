@@ -1,0 +1,1562 @@
+diff --git a/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java b/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
+index 23daf6b..38381e7 100644
+--- a/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
++++ b/src/main/java/com/create/EmeraldTycoon/EmeraldTycoonMain.java
+@@ -49,6 +49,8 @@ public class EmeraldTycoonMain {
+             event.accept(ModBlocks.EXPORT_BLOCK);
+             event.accept(ModBlocks.MANAGEMENT_BLOCK);
+             event.accept(ModBlocks.DIPLOMACY_BLOCK);
++            event.accept(ModBlocks.CARAVAN_WAYPOINT);
++            event.accept(ModBlocks.INN_MARKER);
+         } else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+             event.accept(ModItems.EMERALD_FRAGMENT);
+             event.accept(ModItems.ENCHANTED_EMERALD_BLOCK);
+diff --git a/src/main/java/com/create/EmeraldTycoon/block/MarkerBlock.java b/src/main/java/com/create/EmeraldTycoon/block/MarkerBlock.java
+new file mode 100644
+index 0000000..d2b4d19
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/block/MarkerBlock.java
+@@ -0,0 +1,107 @@
++package com.create.EmeraldTycoon.block;
++
++import com.create.EmeraldTycoon.diplomacy.Markers;
++import com.mojang.serialization.MapCodec;
++import net.minecraft.ChatFormatting;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.component.DataComponents;
++import net.minecraft.network.chat.Component;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.InteractionHand;
++import net.minecraft.world.InteractionResult;
++import net.minecraft.world.ItemInteractionResult;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.BlockHitResult;
++
++/**
++ * A caravan waypoint or an inn marker. The block only marks a spot: it is recorded in {@link Markers},
++ * named from the item (anvil) or with a name tag.
++ */
++public class MarkerBlock extends Block {
++    public enum Kind { WAYPOINT, INN }
++
++    private final Kind kind;
++
++    public MarkerBlock(Kind kind, Properties properties) {
++        super(properties);
++        this.kind = kind;
++    }
++
++    public Kind kind() {
++        return kind;
++    }
++
++    @Override
++    protected MapCodec<? extends Block> codec() {
++        return simpleCodec(properties -> new MarkerBlock(kind, properties));
++    }
++
++    @Override
++    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
++        if (!state.is(oldState.getBlock()) && level instanceof ServerLevel serverLevel
++                && serverLevel.dimension() == Level.OVERWORLD) {
++            Markers.get(serverLevel).add(kind, pos);
++        }
++    }
++
++    @Override
++    public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
++        if (!(level instanceof ServerLevel serverLevel)) return;
++        if (serverLevel.dimension() != Level.OVERWORLD) {
++            if (placer instanceof Player player) {
++                player.displayClientMessage(Component.literal("Caravans only use markers in the Overworld.")
++                        .withStyle(ChatFormatting.YELLOW), true);
++            }
++            return;
++        }
++        Component custom = stack.get(DataComponents.CUSTOM_NAME);
++        if (custom != null) {
++            Markers.get(serverLevel).rename(kind, pos, custom.getString());
++        }
++    }
++
++    @Override
++    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
++        if (!state.is(newState.getBlock()) && level instanceof ServerLevel serverLevel
++                && serverLevel.dimension() == Level.OVERWORLD) {
++            Markers.get(serverLevel).remove(kind, pos);
++        }
++        super.onRemove(state, level, pos, newState, movedByPiston);
++    }
++
++    @Override
++    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
++                                              Player player, InteractionHand hand, BlockHitResult hitResult) {
++        Component custom = stack.get(DataComponents.CUSTOM_NAME);
++        if (!stack.is(Items.NAME_TAG) || custom == null) {
++            return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
++        }
++        if (level instanceof ServerLevel serverLevel && serverLevel.dimension() == Level.OVERWORLD) {
++            Markers.get(serverLevel).rename(kind, pos, custom.getString());
++            if (!player.hasInfiniteMaterials()) stack.shrink(1);
++            player.displayClientMessage(Component.literal("Named " + custom.getString())
++                    .withStyle(ChatFormatting.GREEN), true);
++        }
++        return ItemInteractionResult.sidedSuccess(level.isClientSide);
++    }
++
++    @Override
++    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
++                                               BlockHitResult hitResult) {
++        if (level instanceof ServerLevel serverLevel) {
++            if (serverLevel.dimension() == Level.OVERWORLD) {
++                Markers markers = Markers.get(serverLevel);
++                markers.add(kind, pos);
++                player.displayClientMessage(Component.literal(markers.name(kind, pos) + " (" + pos.getX() + ", "
++                        + pos.getY() + ", " + pos.getZ() + ")").withStyle(ChatFormatting.GREEN), true);
++            }
++        }
++        return InteractionResult.sidedSuccess(level.isClientSide);
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/DiplomacyScreen.java b/src/main/java/com/create/EmeraldTycoon/client/screen/DiplomacyScreen.java
+index 7d268ca..9feb2f5 100644
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/DiplomacyScreen.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/DiplomacyScreen.java
+@@ -1,5 +1,6 @@
+ package com.create.EmeraldTycoon.client.screen;
+ 
++import com.create.EmeraldTycoon.diplomacy.Trip;
+ import com.create.EmeraldTycoon.economy.ItemData;
+ import com.create.EmeraldTycoon.economy.ItemKey;
+ import com.create.EmeraldTycoon.menu.DiplomacyMenu;
+@@ -12,11 +13,13 @@ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TripLine;
++import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Waypoint;
+ import net.minecraft.ChatFormatting;
+ import net.minecraft.client.gui.GuiGraphics;
+ import net.minecraft.client.gui.screens.Screen;
+ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+ import net.minecraft.client.resources.language.I18n;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.network.chat.Component;
+ import net.minecraft.util.FormattedCharSequence;
+ import net.minecraft.util.Mth;
+@@ -54,6 +57,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+     private enum Step {
+         OVERVIEW(""),
+         DESTINATION("Choose a destination"),
++        ROUTE("Which way?"),
+         PARTY("Who is going?"),
+         CARGO("What are they taking?"),
+         SHOPPING("What should they buy?"),
+@@ -67,8 +71,9 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+     }
+ 
+     private static final List<Step> CARAVAN_STEPS =
+-            List.of(Step.DESTINATION, Step.PARTY, Step.CARGO, Step.SHOPPING, Step.REVIEW);
+-    private static final List<Step> MIGRATION_STEPS = List.of(Step.DESTINATION, Step.PARTY, Step.REVIEW);
++            List.of(Step.DESTINATION, Step.ROUTE, Step.PARTY, Step.CARGO, Step.SHOPPING, Step.REVIEW);
++    private static final List<Step> MIGRATION_STEPS =
++            List.of(Step.DESTINATION, Step.ROUTE, Step.PARTY, Step.REVIEW);
+ 
+     private static final int PANEL_BG = 0xEE121417;
+     private static final int PANEL_BORDER = 0xFF2E8B57;
+@@ -98,6 +103,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+     private final Map<ItemKey, Integer> cargo = new LinkedHashMap<>();
+     private final Map<ItemKey, Integer> wants = new LinkedHashMap<>();
+     private int emeralds = 0;
++    private final List<BlockPos> route = new ArrayList<>();
+ 
+     @Nullable
+     private List<Component> tooltip;
+@@ -128,6 +134,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         animals.clear();
+         cargo.clear();
+         wants.clear();
++        route.clear();
+         emeralds = 0;
+     }
+ 
+@@ -162,6 +169,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         villagers.removeIf(id -> data.villagers().stream().noneMatch(v -> v.id().equals(id)));
+         animals.removeIf(id -> data.animals().stream().noneMatch(a -> a.id().equals(id) && a.problem().isEmpty()));
+         emeralds = (int) Math.min(emeralds, data.bank() / 9L);
++        route.removeIf(pos -> data.waypoints().stream().noneMatch(w -> w.pos().equals(pos)));
+     }
+ 
+     /** Why the current step can't be left yet, or an empty string. */
+@@ -216,6 +224,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         switch (step) {
+             case OVERVIEW -> drawOverview(g, data, cx, cy);
+             case DESTINATION -> drawDestinations(g, data, cx, cy);
++            case ROUTE -> drawRoute(g, data, cx, cy);
+             case PARTY -> drawParty(g, data, cx, cy);
+             case CARGO -> drawCargo(g, data, cx, cy);
+             case SHOPPING -> drawShopping(g, data, cx, cy);
+@@ -273,7 +282,8 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         String animalLine = "Pack animals: " + (parts.isEmpty() ? "none"
+                 : String.join(", ", parts) + " (" + ready + " ready)");
+         g.drawString(font, PanelText.fit(font, animalLine, 240), x, y, PanelText.TEXT, false);
+-        g.drawString(font, "Villagers at home: " + data.villagers().size(), x, y + ROW, PanelText.TEXT, false);
++        g.drawString(font, "Villagers at home: " + data.villagers().size()
++                + (data.homeInn() ? ", inn: yes" : ", inn: none"), x, y + ROW, PanelText.TEXT, false);
+ 
+         int minimum = caravan ? data.minCaravanVillagers() + 1 : 2;
+         String reason = data.destinations().isEmpty() ? "No other village has a General Market."
+@@ -344,12 +354,15 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+                                 d.mood().toLowerCase(Locale.ROOT).replace('_', ' '))),
+                         Component.literal("Villagers: " + d.villagers() + ", beds: " + d.beds()),
+                         Component.literal("Pack animals: " + d.animals()),
++                        Component.literal("Inn: " + (d.inn() ? "yes" : "none")),
+                         Component.literal("As of its last visit").withStyle(ChatFormatting.DARK_GRAY));
+             }
+             spots.add(new Spot(x, rowY, 240, 22, button -> {
+                 if (!destination.equals(d.villageId())) {
+                     destination = d.villageId();
+                     wants.clear();
++                    route.clear();
++                    route.addAll(d.lastRoute()); // start from the way taken last time
+                     refresh();
+                 }
+             }));
+@@ -357,6 +370,68 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         }
+     }
+ 
++    /** Length of the trip one way, through the chosen waypoints. */
++    private int routeLength(DiplomacySyncPayload data, Destination d) {
++        List<BlockPos> path = new ArrayList<>();
++        path.add(data.homeStop());
++        path.addAll(route);
++        path.add(d.stop());
++        return (int) Trip.pathLength(path);
++    }
++
++    private static int travelDays(DiplomacySyncPayload data, int length) {
++        return Math.max(1, (int) Math.ceil(length / (double) Math.max(1, data.blocksPerDay())));
++    }
++
++    private void drawRoute(GuiGraphics g, DiplomacySyncPayload data, int x, int y) {
++        Destination d = chosenDestination(data);
++        if (d == null) {
++            g.drawString(font, "That village is no longer listed.", x, y, PanelText.WARN, false);
++            return;
++        }
++        int length = routeLength(data, d);
++        String summary = (route.isEmpty() ? "Direct" : "Via " + route.size()) + ": " + length + " blocks, "
++                + days(travelDays(data, length)) + (tab == Tab.CARAVAN ? " each way" : "");
++        g.drawString(font, summary, x, y + 3, PanelText.TEXT, false);
++        if (!route.isEmpty()) {
++            button(g, x + 200, y, 40, "Clear", true, route::clear);
++        }
++        g.drawString(font, "Click waypoints in the order to pass them", x, y + 17, PanelText.MUTED, false);
++
++        List<Waypoint> list = data.waypoints();
++        if (list.isEmpty()) {
++            g.drawString(font, "No Caravan Waypoints have been placed.", x, y + 32, PanelText.MUTED, false);
++            return;
++        }
++        int visible = 12;
++        scroll = Mth.clamp(scroll, 0, Math.max(0, list.size() - visible));
++        BlockPos from = route.isEmpty() ? data.homeStop() : route.get(route.size() - 1);
++        int rowY = y + 29;
++        for (Waypoint w : list.subList(scroll, Math.min(list.size(), scroll + visible))) {
++            int order = route.indexOf(w.pos()) + 1;
++            row(g, x, rowY, 240, ROW, order > 0);
++            g.drawString(font, PanelText.fit(font, (order > 0 ? "[" + order + "] " : "[ ] ") + w.name(), 180),
++                    x + 2, rowY + 2, PanelText.TEXT, false);
++            if (order == 0) {
++                String gap = "+" + (int) Trip.flatDistance(from, w.pos());
++                g.drawString(font, gap, x + 236 - font.width(gap), rowY + 2, PanelText.MUTED, false);
++            }
++            if (over(x, rowY, 240, ROW)) {
++                tooltip = List.of(Component.literal(w.name()),
++                        Component.literal(w.pos().getX() + ", " + w.pos().getY() + ", " + w.pos().getZ())
++                                .withStyle(ChatFormatting.GRAY),
++                        Component.literal((int) Trip.flatDistance(data.homeStop(), w.pos()) + " blocks from home")
++                                .withStyle(ChatFormatting.GRAY));
++            }
++            spots.add(new Spot(x, rowY, 240, ROW, button -> {
++                if (!route.remove(w.pos()) && route.size() < DiplomacySendPayload.MAX_ROUTE_POINTS) {
++                    route.add(w.pos());
++                }
++            }));
++            rowY += ROW;
++        }
++    }
++
+     private void drawParty(GuiGraphics g, DiplomacySyncPayload data, int x, int y) {
+         int visible = 14;
+         g.drawString(font, "Villagers: " + villagers.size(), x, y, PanelText.ACCENT, false);
+@@ -480,10 +555,13 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+             return;
+         }
+         boolean caravan = tab == Tab.CARAVAN;
+-        int travel = d.travelDays();
++        int length = routeLength(data, d);
++        int travel = travelDays(data, length);
+         int total = caravan ? 2 * travel + 2 : travel + 1;
+         List<String> lines = new ArrayList<>();
+-        lines.add("To " + d.name() + " (" + biomeName(d) + ", " + d.distance() + " blocks)");
++        lines.add("To " + d.name() + " (" + biomeName(d) + ", " + length + " blocks)");
++        lines.add((route.isEmpty() ? "Direct route" : "Via " + route.size() + " waypoints")
++                + (d.inn() ? ", resting at their inn" : ", no inn there"));
+         lines.add(villagers.size() + " villagers, " + animals.size() + " pack animals");
+         if (caravan) {
+             int items = cargo.values().stream().mapToInt(Integer::intValue).sum();
+@@ -513,7 +591,8 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
+         boolean caravan = tab == Tab.CARAVAN;
+         PacketDistributor.sendToServer(new DiplomacySendPayload(
+                 caravan, destination, List.copyOf(villagers), List.copyOf(animals),
+-                caravan ? lines(cargo) : List.of(), caravan ? emeralds : 0, caravan ? lines(wants) : List.of()));
++                caravan ? lines(cargo) : List.of(), caravan ? emeralds : 0, caravan ? lines(wants) : List.of(),
++                List.copyOf(route)));
+     }
+ 
+     // ------------------------------------------------------------------ widgets
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/DiplomacyService.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/DiplomacyService.java
+index f4d80b6..0ea0530 100644
+--- a/src/main/java/com/create/EmeraldTycoon/diplomacy/DiplomacyService.java
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/DiplomacyService.java
+@@ -17,6 +17,7 @@ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TripLine;
++import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Waypoint;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.resources.ResourceLocation;
+@@ -57,11 +58,18 @@ public final class DiplomacyService {
+         if (home == null) {
+             PacketDistributor.sendToPlayer(player, new DiplomacySyncPayload("No linked village", 0L,
+                     EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), List.of(), List.of(), List.of(), List.of(),
+-                    shopVillage, List.of(), List.of(), List.of(), "No linked village within range.", departed));
++                    shopVillage, List.of(), List.of(), List.of(), "No linked village within range.", departed,
++                    menu.getMarketPos(), false, EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), List.of()));
+             return;
+         }
+         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
+         TripSavedData trips = TripSavedData.get(level);
++        Markers markers = Markers.get(level);
++        BlockPos homeStop = stopFor(level, markers, menu.getMarketPos());
++        Map<BlockPos, String> known = markers.waypoints(level);
++        List<Waypoint> waypoints = new ArrayList<>();
++        known.forEach((pos, name) -> waypoints.add(new Waypoint(pos, name)));
++        waypoints.sort(Comparator.comparingDouble((Waypoint w) -> Trip.flatDistance(homeStop, w.pos())));
+ 
+         List<Destination> destinations = new ArrayList<>();
+         List<StockLine> shopStock = List.of();
+@@ -74,7 +82,10 @@ public final class DiplomacyService {
+             destinations.add(new Destination(found.villageId(), TravelManager.villageName(found.villageId()), biome,
+                     there.getComfortMultiplier(), there.getMoodState().name(), there.getVillagerCount(),
+                     there.getBedCount(), info != null ? info.transportAnimals() : 0,
+-                    found.distance(), found.travelDays()));
++                    found.distance(), found.travelDays(), stopFor(level, markers, found.market()),
++                    markers.innFor(level, found.market()) != null,
++                    markers.lastRoute(home.getVillageId(), found.villageId()).stream()
++                            .filter(known::containsKey).toList()));
+             if (found.villageId().equals(shopVillage)) {
+                 shopStock = stockOf(there);
+             }
+@@ -121,7 +132,8 @@ public final class DiplomacyService {
+         PacketDistributor.sendToPlayer(player, new DiplomacySyncPayload(
+                 TravelManager.villageName(home.getVillageId()), home.getEmeraldFragments(),
+                 EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), destinations, villagers, animals, stockOf(home),
+-                shopVillage, shopStock, lines, reports, status, departed));
++                shopVillage, shopStock, lines, reports, status, departed, homeStop, !homeStop.equals(menu.getMarketPos()),
++                EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), waypoints));
+     }
+ 
+     // ------------------------------------------------------------------ orders
+@@ -214,11 +226,28 @@ public final class DiplomacyService {
+             }
+         }
+ 
++        Markers markers = Markers.get(level);
++        List<BlockPos> route = order.route().stream().distinct().toList();
++        if (!markers.waypoints(level).keySet().containsAll(route)) {
++            return "A chosen waypoint has been removed.";
++        }
++        BlockPos originStop = stopFor(level, markers, market);
++        BlockPos destStop = stopFor(level, markers, target.market());
++        List<BlockPos> path = new ArrayList<>();
++        path.add(originStop);
++        path.addAll(route);
++        path.add(destStop);
++        int travelDays = travelDays(Trip.pathLength(path));
++
+         // Everything checks out: take the goods and the people
+         UUID tripId = UUID.randomUUID();
+         Trip trip = new Trip(tripId, order.caravan() ? Trip.Type.CARAVAN : Trip.Type.MIGRATION,
+                 player.getUUID(), home.getVillageId(), target.villageId(), market, target.market(),
+-                target.travelDays(), TravelManager.today(level));
++                travelDays, TravelManager.today(level));
++        trip.originStop = originStop;
++        trip.destStop = destStop;
++        trip.route.addAll(route);
++        markers.setLastRoute(home.getVillageId(), target.villageId(), route);
+         cargo.forEach((key, count) -> {
+             ItemStack stack = key.toStack(1);
+             if (home.removeStack(stack, count)) {
+@@ -264,10 +293,19 @@ public final class DiplomacyService {
+         return marketBE.syncAndGetEconomy(level);
+     }
+ 
++    /** Where travellers wait in a village: its inn, or else the market itself. */
++    private static BlockPos stopFor(ServerLevel level, Markers markers, BlockPos market) {
++        BlockPos inn = markers.innFor(level, market);
++        return inn != null ? inn : market.immutable();
++    }
++
++    private static int travelDays(double distance) {
++        return Math.max(1, (int) Math.ceil(distance / EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get()));
++    }
++
+     /** Every other village with a General Market, nearest first. */
+     private static List<Found> destinations(ServerLevel level, BlockPos from, UUID origin) {
+         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
+-        double perDay = EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get();
+         Map<UUID, Found> found = new LinkedHashMap<>();
+         for (BlockPos market : new ArrayList<>(saveData.getMarketPositions())) {
+             if (level.isLoaded(market) && !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity)) {
+@@ -281,7 +319,7 @@ public final class DiplomacyService {
+             double dx = market.getX() - from.getX();
+             double dz = market.getZ() - from.getZ();
+             int distance = (int) Math.sqrt(dx * dx + dz * dz);
+-            int days = Math.max(1, (int) Math.ceil(distance / perDay));
++            int days = travelDays(distance);
+             Found previous = found.get(villageId);
+             if (previous == null || distance < previous.distance()) {
+                 found.put(villageId, new Found(villageId, market.immutable(), economy, distance, days));
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/InnRest.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/InnRest.java
+new file mode 100644
+index 0000000..ab33bc8
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/InnRest.java
+@@ -0,0 +1,126 @@
++package com.create.EmeraldTycoon.diplomacy;
++
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.entity.Mob;
++import net.minecraft.world.entity.ai.memory.MemoryModuleType;
++import net.minecraft.world.entity.ai.memory.WalkTarget;
++import net.minecraft.world.entity.npc.Villager;
++import net.minecraft.world.level.block.BedBlock;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.block.state.properties.BedPart;
++import net.minecraft.world.phys.AABB;
++
++/** What travellers do at an inn: potter about by day, and take any free bed at night. */
++final class InnRest {
++    /** Beds this far from the marker count as part of the inn. */
++    private static final int BED_RADIUS = 12;
++    private static final int STROLL_RADIUS = 5;
++    private static final int STROLL_INTERVAL = 200;
++    private static final int BED_SEARCH_INTERVAL = 100;
++    /** If the bed still hasn't been reached after this long, the villager is put in it. */
++    private static final int BED_PATIENCE = 600;
++
++    private InnRest() {}
++
++    static void rest(ServerLevel level, Trip trip, Trip.Member member, Villager villager, BlockPos inn, int tick) {
++        long time = Math.floorMod(level.getDayTime(), 24000L);
++        boolean night = time >= 12000L && time < 23500L;
++
++        // Get up before the chunk stops ticking, or the bed would stay marked as occupied
++        if (villager.isSleeping() && (!night || !level.isPositionEntityTicking(villager.blockPosition()))) {
++            villager.stopSleeping();
++        }
++        if (villager.isSleeping()) {
++            villager.setNoAi(true);
++            return;
++        }
++        if (villager.isNoAi()) villager.setNoAi(false);
++
++        if (night && goToBed(level, trip, member, villager, inn, tick)) return;
++
++        int index = trip.members.indexOf(member);
++        if (member.stroll == null || (tick + index * 37) % STROLL_INTERVAL == 0) {
++            member.stroll = strollSpot(level, villager, inn);
++        }
++        walkTo(villager, member.stroll, 0.4F);
++    }
++
++    private static boolean goToBed(ServerLevel level, Trip trip, Trip.Member member, Villager villager,
++                                   BlockPos inn, int tick) {
++        if (member.bed != null && !isFreeBed(level, member.bed)) {
++            member.bed = null;
++        }
++        if (member.bed == null) {
++            int index = trip.members.indexOf(member);
++            if ((tick + index * 7) % BED_SEARCH_INTERVAL != 0) return false;
++            member.bed = findBed(level, trip, member, inn);
++            member.bedTicks = 0;
++            if (member.bed == null) return false;
++        }
++        if (member.bed.distSqr(villager.blockPosition()) <= 4.0 || ++member.bedTicks > BED_PATIENCE) {
++            villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
++            villager.getNavigation().stop();
++            villager.startSleeping(member.bed);
++            member.bedTicks = 0;
++            villager.setNoAi(true); // keeps their own routine from waking them
++        } else {
++            walkTo(villager, member.bed, 0.5F);
++        }
++        return true;
++    }
++
++    private static void walkTo(Villager villager, BlockPos target, float speed) {
++        villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(target, speed, 1));
++        villager.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
++    }
++
++    private static boolean isFreeBed(ServerLevel level, BlockPos pos) {
++        BlockState state = level.getBlockState(pos);
++        if (!(state.getBlock() instanceof BedBlock) || state.getValue(BedBlock.PART) != BedPart.HEAD) return false;
++        if (!state.getValue(BedBlock.OCCUPIED)) return true;
++        // A sleeper whose chunk unloaded all at once leaves the bed flagged with nobody in it
++        return level.areEntitiesLoaded(new ChunkPos(pos).toLong())
++                && level.getEntitiesOfClass(LivingEntity.class, new AABB(pos).inflate(1.0),
++                        sleeper -> sleeper.getSleepingPos().filter(pos::equals).isPresent()).isEmpty();
++    }
++
++    /** The nearest free bed to the marker that nobody else in the party is heading for. */
++    private static BlockPos findBed(ServerLevel level, Trip trip, Trip.Member asking, BlockPos inn) {
++        BlockPos best = null;
++        double bestDistance = Double.MAX_VALUE;
++        for (BlockPos pos : BlockPos.betweenClosed(inn.offset(-BED_RADIUS, -3, -BED_RADIUS),
++                inn.offset(BED_RADIUS, 6, BED_RADIUS))) {
++            if (!level.isLoaded(pos) || !isFreeBed(level, pos)) continue;
++            double distance = pos.distSqr(inn);
++            if (distance >= bestDistance) continue;
++            BlockPos candidate = pos.immutable();
++            boolean taken = trip.members.stream().anyMatch(m -> m != asking && candidate.equals(m.bed));
++            if (!taken) {
++                best = candidate;
++                bestDistance = distance;
++            }
++        }
++        return best;
++    }
++
++    /** A random standing place near the marker. */
++    private static BlockPos strollSpot(ServerLevel level, Mob mob, BlockPos inn) {
++        for (int attempt = 0; attempt < 8; attempt++) {
++            int dx = mob.getRandom().nextInt(2 * STROLL_RADIUS + 1) - STROLL_RADIUS;
++            int dz = mob.getRandom().nextInt(2 * STROLL_RADIUS + 1) - STROLL_RADIUS;
++            for (int dy = 2; dy >= -3; dy--) {
++                BlockPos pos = inn.offset(dx, dy, dz);
++                if (level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
++                        && level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()
++                        && level.getFluidState(pos).isEmpty()) {
++                    return pos;
++                }
++            }
++        }
++        return mob.blockPosition();
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/Markers.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/Markers.java
+new file mode 100644
+index 0000000..10d70a7
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/Markers.java
+@@ -0,0 +1,151 @@
++package com.create.EmeraldTycoon.diplomacy;
++
++import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.block.MarkerBlock;
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.HolderLookup;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.ListTag;
++import net.minecraft.nbt.Tag;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.saveddata.SavedData;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.UUID;
++
++/**
++ * Where the caravan waypoints and inn markers are, so they can be listed and used while their chunks
++ * aren't loaded. Also remembers the last route taken between two villages. Overworld only.
++ */
++public final class Markers extends SavedData {
++    private static final String DATA_NAME = EmeraldTycoonMain.MODID + "_markers";
++
++    private final Map<BlockPos, String> waypoints = new LinkedHashMap<>();
++    private final Map<BlockPos, String> inns = new LinkedHashMap<>();
++    private final Map<String, List<BlockPos>> lastRoutes = new LinkedHashMap<>();
++    private int nextNumber = 1;
++
++    public static Markers get(ServerLevel level) {
++        return level.getServer().overworld().getDataStorage().computeIfAbsent(
++                new Factory<>(Markers::new, Markers::load), DATA_NAME);
++    }
++
++    private Map<BlockPos, String> mapOf(MarkerBlock.Kind kind) {
++        return kind == MarkerBlock.Kind.INN ? inns : waypoints;
++    }
++
++    /** Records a marker under a default name. Does nothing if it is already known. */
++    public void add(MarkerBlock.Kind kind, BlockPos pos) {
++        Map<BlockPos, String> map = mapOf(kind);
++        if (map.containsKey(pos)) return;
++        map.put(pos.immutable(), (kind == MarkerBlock.Kind.INN ? "Inn " : "Waypoint ") + nextNumber++);
++        setDirty();
++    }
++
++    public void rename(MarkerBlock.Kind kind, BlockPos pos, String name) {
++        add(kind, pos);
++        mapOf(kind).put(pos.immutable(), name);
++        setDirty();
++    }
++
++    public void remove(MarkerBlock.Kind kind, BlockPos pos) {
++        if (mapOf(kind).remove(pos) != null) setDirty();
++    }
++
++    public String name(MarkerBlock.Kind kind, BlockPos pos) {
++        return mapOf(kind).getOrDefault(pos, kind == MarkerBlock.Kind.INN ? "Inn" : "Waypoint");
++    }
++
++    /** Waypoints that still exist, as far as can be told without loading chunks. */
++    Map<BlockPos, String> waypoints(ServerLevel level) {
++        prune(level, MarkerBlock.Kind.WAYPOINT);
++        return waypoints;
++    }
++
++    /** The inn marker nearest to a market, within its village. */
++    @Nullable
++    BlockPos innFor(ServerLevel level, BlockPos market) {
++        prune(level, MarkerBlock.Kind.INN);
++        double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
++        double best = radius * radius;
++        BlockPos found = null;
++        for (BlockPos pos : inns.keySet()) {
++            double distance = pos.distSqr(market);
++            if (distance <= best) {
++                best = distance;
++                found = pos;
++            }
++        }
++        return found;
++    }
++
++    /** Drops entries whose block has gone without telling us (world edits and the like). */
++    private void prune(ServerLevel level, MarkerBlock.Kind kind) {
++        ServerLevel overworld = level.getServer().overworld();
++        boolean changed = mapOf(kind).keySet().removeIf(pos -> overworld.isLoaded(pos)
++                && !(overworld.getBlockState(pos).getBlock() instanceof MarkerBlock block && block.kind() == kind));
++        if (changed) setDirty();
++    }
++
++    List<BlockPos> lastRoute(UUID from, UUID to) {
++        return lastRoutes.getOrDefault(from + ">" + to, List.of());
++    }
++
++    void setLastRoute(UUID from, UUID to, List<BlockPos> route) {
++        lastRoutes.put(from + ">" + to, List.copyOf(route));
++        setDirty();
++    }
++
++    // ------------------------------------------------------------------ saving
++
++    @Override
++    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
++        tag.put("Waypoints", saveMarkers(waypoints));
++        tag.put("Inns", saveMarkers(inns));
++        CompoundTag routes = new CompoundTag();
++        lastRoutes.forEach((key, route) -> routes.putLongArray(key,
++                route.stream().mapToLong(BlockPos::asLong).toArray()));
++        tag.put("LastRoutes", routes);
++        tag.putInt("NextNumber", nextNumber);
++        return tag;
++    }
++
++    private static Markers load(CompoundTag tag, HolderLookup.Provider registries) {
++        Markers data = new Markers();
++        loadMarkers(tag.getList("Waypoints", Tag.TAG_COMPOUND), data.waypoints);
++        loadMarkers(tag.getList("Inns", Tag.TAG_COMPOUND), data.inns);
++        CompoundTag routes = tag.getCompound("LastRoutes");
++        for (String key : routes.getAllKeys()) {
++            List<BlockPos> route = new ArrayList<>();
++            for (long packed : routes.getLongArray(key)) {
++                route.add(BlockPos.of(packed));
++            }
++            data.lastRoutes.put(key, route);
++        }
++        data.nextNumber = Math.max(1, tag.getInt("NextNumber"));
++        return data;
++    }
++
++    private static ListTag saveMarkers(Map<BlockPos, String> markers) {
++        ListTag out = new ListTag();
++        markers.forEach((pos, name) -> {
++            CompoundTag entry = new CompoundTag();
++            entry.putLong("Pos", pos.asLong());
++            entry.putString("Name", name);
++            out.add(entry);
++        });
++        return out;
++    }
++
++    private static void loadMarkers(ListTag in, Map<BlockPos, String> out) {
++        for (int i = 0; i < in.size(); i++) {
++            CompoundTag entry = in.getCompound(i);
++            out.put(BlockPos.of(entry.getLong("Pos")), entry.getString("Name"));
++        }
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/TravelManager.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/TravelManager.java
+index 3a7029f..776440f 100644
+--- a/src/main/java/com/create/EmeraldTycoon/diplomacy/TravelManager.java
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/TravelManager.java
+@@ -1,6 +1,7 @@
+ package com.create.EmeraldTycoon.diplomacy;
+ 
+ import com.create.EmeraldTycoon.EmeraldTycoonMain;
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+ import com.create.EmeraldTycoon.economy.BiomePriceManager;
+ import com.create.EmeraldTycoon.economy.ItemData;
+ import com.create.EmeraldTycoon.economy.MarketCategory;
+@@ -51,7 +52,8 @@ import java.util.UUID;
+  * Runs trips. While a member is in loaded chunks it really walks. Once it reaches the edge of the simulated
+  * area it is kept as data instead, so nobody can get stuck in an unloaded chunk. The party's position moves on
+  * along the route, and members reappear there when a player is near enough for it to be simulated. Anyone
+- * still missing on the arrival day is placed at the destination.
++ * still missing on the arrival day is placed at the destination. Parties follow their waypoints, and wait
++ * at a village's inn if it has one.
+  */
+ @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
+ public final class TravelManager {
+@@ -66,12 +68,18 @@ public final class TravelManager {
+     private static final double WAYPOINT_STEP = 24.0;
+     private static final double GATHERED_DISTANCE = 6.0;
+     private static final double ARRIVED_DISTANCE = 16.0;
++    /** Anyone this close to an inn marker counts as being at the inn. */
++    private static final double INN_DISTANCE = 20.0;
++    /** How close counts as having passed a waypoint. */
++    private static final double WAYPOINT_REACHED = 5.0;
+     /** An animal further than this from its villager heads towards them. */
+     private static final double LEAD_SLACK = 3.0;
+     /** Longest distance at which a lead is put on. */
+     private static final double LEAD_ATTACH = 6.0;
+     /** Vanilla snaps a lead past 10 blocks, so the animal is moved up before that. */
+     private static final double LEAD_LIMIT = 7.0;
++    /** An animal not yet on its lead walks over, unless it is further off than this. */
++    private static final double LEAD_FETCH_LIMIT = 32.0;
+ 
+     private TravelManager() {}
+ 
+@@ -355,18 +363,32 @@ public final class TravelManager {
+ 
+     /** The point on the route where the party currently is, at ground level once that chunk is loaded. */
+     static BlockPos position(ServerLevel level, Trip trip) {
+-        double length = trip.legLength();
+-        // At either end use the market's own height rather than whatever roof is above it
+-        if (trip.travelled < ARRIVED_DISTANCE) return trip.legStart();
+-        if (length - trip.travelled < ARRIVED_DISTANCE) return trip.anchor();
+-        BlockPos from = trip.legStart();
+-        BlockPos to = trip.anchor();
+-        double part = trip.travelled / length;
+-        int x = (int) Math.floor(from.getX() + (to.getX() - from.getX()) * part);
+-        int z = (int) Math.floor(from.getZ() + (to.getZ() - from.getZ()) * part);
+-        BlockPos probe = new BlockPos(x, from.getY(), z);
+-        if (!level.isLoaded(probe)) return probe;
+-        return new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
++        List<BlockPos> path = trip.path();
++        double total = Trip.pathLength(path);
++        // At either end use the marked height rather than whatever roof is above it
++        if (trip.travelled < ARRIVED_DISTANCE) return path.get(0);
++        if (total - trip.travelled < ARRIVED_DISTANCE) return path.get(path.size() - 1);
++
++        double start = 0.0;
++        for (int i = 1; i < path.size(); i++) {
++            BlockPos from = path.get(i - 1);
++            BlockPos to = path.get(i);
++            double length = Trip.flatDistance(from, to);
++            if (length > 0.0 && trip.travelled <= start + length) {
++                double into = trip.travelled - start;
++                // Close to a waypoint use the waypoint itself, which keeps tunnels and bridges working
++                if (i > 1 && into < 12.0) return from;
++                if (i < path.size() - 1 && length - into < 12.0) return to;
++                double part = into / length;
++                int x = (int) Math.floor(from.getX() + (to.getX() - from.getX()) * part);
++                int z = (int) Math.floor(from.getZ() + (to.getZ() - from.getZ()) * part);
++                BlockPos probe = new BlockPos(x, from.getY(), z);
++                if (!level.isLoaded(probe)) return probe;
++                return new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
++            }
++            start += length;
++        }
++        return path.get(path.size() - 1);
+     }
+ 
+     /**
+@@ -388,7 +410,8 @@ public final class TravelManager {
+         // Villagers were added first, so each one is handled before the animals it leads
+         for (Trip.Member member : new ArrayList<>(trip.members)) {
+             Trip.Member holder = trip.usesLeads() ? trip.holderOf(member) : null;
+-            if (holder != null) {
++            // While their villager is at the inn, animals are let off and wait by the marker
++            if (holder != null && !isAtInn(level, trip, holder)) {
+                 driveLedAnimal(level, data, trip, member, holder, tick);
+             } else {
+                 driveMember(level, data, trip, member, tick);
+@@ -415,9 +438,20 @@ public final class TravelManager {
+         }
+         member.missingTicks = 0;
+ 
++        if (!member.villager) {
++            Travellers.unleash(mob); // led animals are handled separately
++        }
++        boolean inn = trip.anchorIsInn();
++        BlockPos target = anchor;
++        boolean lastPoint = true;
++        if (trip.isOnTheMove()) {
++            target = nextPoint(trip, member, mob);
++            lastPoint = member.point == trip.path().size() - 1;
++        }
++
+         double distance = horizontalDistance(mob, anchor);
+-        boolean there = distance <= (trip.stage == Trip.Stage.TRADING || trip.stage.isFinal()
+-                ? ARRIVED_DISTANCE : GATHERED_DISTANCE);
++        boolean there = lastPoint && distance <= (inn ? INN_DISTANCE
++                : trip.stage == Trip.Stage.TRADING || trip.stage.isFinal() ? ARRIVED_DISTANCE : GATHERED_DISTANCE);
+         // Leaving the simulated area: carry on as data. Someone already in place can stay as they are
+         if (!there && !level.isPositionEntityTicking(mob.blockPosition())) {
+             store(level, data, trip, member, mob);
+@@ -427,14 +461,18 @@ public final class TravelManager {
+         mob.setPortalCooldown();
+         switch (trip.stage) {
+             case PREPARING, OUTBOUND, RETURNING -> {
+-                if (there) {
+-                    hold(mob);
++                if (!there) {
++                    walk(level, member, mob, target, tick);
++                } else if (inn) {
++                    stayAtInn(level, trip, member, mob, anchor, tick);
+                 } else {
+-                    walk(level, member, mob, anchor, tick);
++                    hold(mob);
+                 }
+             }
+             case TRADING -> {
+-                if (there) {
++                if (there && inn) {
++                    stayAtInn(level, trip, member, mob, anchor, tick);
++                } else if (there) {
+                     hold(mob);
+                 } else {
+                     store(level, data, trip, member, mob); // didn't make it in time
+@@ -458,10 +496,47 @@ public final class TravelManager {
+         }
+     }
+ 
++    /** The path point this member should walk to now, moving on once they have passed it. */
++    private static BlockPos nextPoint(Trip trip, Trip.Member member, Mob mob) {
++        List<BlockPos> path = trip.path();
++        int last = path.size() - 1;
++        if (member.point < 1 || member.point > last) {
++            member.point = trip.pointAfter(trip.travelled);
++        }
++        while (member.point < last && horizontalDistance(mob, path.get(member.point)) <= WAYPOINT_REACHED) {
++            member.point++;
++            member.waypoint = null;
++        }
++        return path.get(member.point);
++    }
++
++    private static boolean isAtInn(ServerLevel level, Trip trip, Trip.Member villager) {
++        if (!trip.anchorIsInn()) return false;
++        if (trip.stage == Trip.Stage.TRADING) return true;
++        return !villager.stored && level.getEntity(villager.id) instanceof Mob mob
++                && horizontalDistance(mob, trip.anchor()) <= INN_DISTANCE
++                && (!trip.isOnTheMove() || villager.point == trip.path().size() - 1);
++    }
++
++    /** Villagers make themselves at home; animals wait near the marker. */
++    private static void stayAtInn(ServerLevel level, Trip trip, Trip.Member member, Mob mob, BlockPos inn,
++                                  int tick) {
++        if (mob instanceof Villager villager) {
++            InnRest.rest(level, trip, member, villager, inn, tick);
++        } else if (horizontalDistance(mob, inn) > GATHERED_DISTANCE) {
++            walk(level, member, mob, inn, tick);
++        } else {
++            hold(mob);
++        }
++    }
++
+     /** Puts a stored member back where the current stage wants them, if that place allows it yet. */
+     private static void bringBack(ServerLevel level, TripSavedData data, Trip trip, Trip.Member member,
+                                   BlockPos anchor) {
+         int index = trip.members.indexOf(member);
++        member.point = -1;
++        member.bed = null;
++        member.stroll = null;
+         if (trip.isOnTheMove()) {
+             BlockPos here = position(level, trip);
+             if (isSimulated(level, here)) {
+@@ -517,7 +592,7 @@ public final class TravelManager {
+         if (!(level.getEntity(holder.id) instanceof Mob lead)) return; // not loaded yet
+ 
+         double gap = animal.distanceTo(lead);
+-        if (gap > LEAD_LIMIT) {
++        if (gap > (animal.getLeashHolder() == lead ? LEAD_LIMIT : LEAD_FETCH_LIMIT)) {
+             animal.teleportTo(lead.getX(), lead.getY(), lead.getZ());
+             gap = 0.0;
+         }
+@@ -572,6 +647,10 @@ public final class TravelManager {
+         unleashFrom(level, trip, mob);
+         if (trip.stage == Trip.Stage.FINISH_DEST && mob instanceof Villager villager) {
+             Travellers.forgetHome(villager); // anything claimed along the way
++        } else if (trip.type == Trip.Type.CARAVAN && mob instanceof Villager villager) {
++            // Give back anything picked up while staying over there
++            Travellers.forgetVisit(villager, trip.destMarket, trip.originMarket,
++                    EmeraldTycoonConfig.CENSUS_RADIUS.get());
+         }
+         Travellers.release(mob);
+     }
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/Travellers.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/Travellers.java
+index a50aa31..cc0f132 100644
+--- a/src/main/java/com/create/EmeraldTycoon/diplomacy/Travellers.java
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/Travellers.java
+@@ -101,6 +101,24 @@ public final class Travellers {
+         }
+     }
+ 
++    /** Lets go of anything claimed in a village that was only visited. Claims nearer home are kept. */
++    static void forgetVisit(Villager villager, BlockPos visited, BlockPos home, double radius) {
++        forgetVisit(villager, MemoryModuleType.HOME, visited, home, radius);
++        forgetVisit(villager, MemoryModuleType.JOB_SITE, visited, home, radius);
++        forgetVisit(villager, MemoryModuleType.POTENTIAL_JOB_SITE, visited, home, radius);
++        forgetVisit(villager, MemoryModuleType.MEETING_POINT, visited, home, radius);
++    }
++
++    private static void forgetVisit(Villager villager, MemoryModuleType<GlobalPos> memory, BlockPos visited,
++                                    BlockPos home, double radius) {
++        villager.getBrain().getMemory(memory).ifPresent(at -> {
++            double fromVisited = at.pos().distSqr(visited);
++            if (fromVisited <= radius * radius && fromVisited < at.pos().distSqr(home)) {
++                forget(villager, memory);
++            }
++        });
++    }
++
+     /** Gives up the villager's bed, workstation and meeting point, for someone who is moving away. */
+     static void forgetHome(Villager villager) {
+         forget(villager, MemoryModuleType.HOME);
+diff --git a/src/main/java/com/create/EmeraldTycoon/diplomacy/Trip.java b/src/main/java/com/create/EmeraldTycoon/diplomacy/Trip.java
+index 358db76..930c5c7 100644
+--- a/src/main/java/com/create/EmeraldTycoon/diplomacy/Trip.java
++++ b/src/main/java/com/create/EmeraldTycoon/diplomacy/Trip.java
+@@ -58,6 +58,13 @@ public final class Trip {
+         int missingTicks = 0;
+         @Nullable
+         BlockPos waypoint;
++        /** Index in the leg's path of the point being walked to; -1 to work it out from the party's position. */
++        int point = -1;
++        @Nullable
++        BlockPos bed;
++        int bedTicks = 0;
++        @Nullable
++        BlockPos stroll;
+ 
+         Member(UUID id, boolean villager, String name) {
+             this.id = id;
+@@ -70,6 +77,9 @@ public final class Trip {
+             CompoundTag tag = new CompoundTag();
+             if (!entity.save(tag)) return false;
+             tag.remove("leash"); // leads are put back by the trip; a saved one could drop as an item
++            tag.remove("SleepingX"); // whoever is restored somewhere else starts out awake
++            tag.remove("SleepingY");
++            tag.remove("SleepingZ");
+             snapshot = tag;
+             return true;
+         }
+@@ -124,6 +134,11 @@ public final class Trip {
+     double travelled = 0.0;
+     /** Day-time ticks left in the leg when {@link #travelled} was last updated; -1 before the first update. */
+     long legRemaining = -1L;
++    /** Where travellers gather and rest at home and abroad: the village's inn, or else its market. */
++    BlockPos originStop;
++    BlockPos destStop;
++    /** Waypoints in the order they are passed on the way there. */
++    final List<BlockPos> route = new ArrayList<>();
+ 
+     final List<Member> members = new ArrayList<>();
+     final List<Goods> cargo = new ArrayList<>();
+@@ -139,6 +154,8 @@ public final class Trip {
+         this.destVillage = destVillage;
+         this.originMarket = originMarket.immutable();
+         this.destMarket = destMarket.immutable();
++        this.originStop = this.originMarket;
++        this.destStop = this.destMarket;
+         this.travelDays = travelDays;
+         this.lastDay = today;
+     }
+@@ -170,8 +187,17 @@ public final class Trip {
+ 
+     /** Where the members are heading, or waiting, in the current stage. */
+     BlockPos anchor() {
+-        return stage == Stage.OUTBOUND || stage == Stage.TRADING || stage == Stage.FINISH_DEST
+-                ? destMarket : originMarket;
++        if (stage == Stage.PREPARING) return originStop;
++        if (stage == Stage.RETURNING) return originMarket;
++        // A trip called off before leaving is wrapped up where the party was waiting
++        if (stage == Stage.FINISH_HOME) return progress <= 0 ? originStop : originMarket;
++        return destStop;
++    }
++
++    /** True when {@link #anchor()} is an inn that travellers should settle in at. */
++    boolean anchorIsInn() {
++        if (stage == Stage.PREPARING) return !originStop.equals(originMarket);
++        return (stage == Stage.OUTBOUND || stage == Stage.TRADING) && !destStop.equals(destMarket);
+     }
+ 
+     // ------------------------------------------------------------------ the route
+@@ -183,30 +209,83 @@ public final class Trip {
+     void startLeg() {
+         travelled = 0.0;
+         legRemaining = -1L;
++        for (Member member : members) {
++            member.point = -1;
++            member.bed = null;
++            member.stroll = null;
++        }
+     }
+ 
+-    /** Where the current leg began; {@link #anchor()} is where it ends. */
+-    BlockPos legStart() {
+-        return stage == Stage.OUTBOUND ? originMarket : destMarket;
++    /** The current leg from start to end, through any waypoints. */
++    List<BlockPos> path() {
++        List<BlockPos> path = new ArrayList<>();
++        boolean homeward = stage == Stage.RETURNING || stage == Stage.FINISH_HOME;
++        path.add(homeward ? destStop : originStop);
++        for (int i = 0; i < route.size(); i++) {
++            path.add(route.get(homeward ? route.size() - 1 - i : i));
++        }
++        path.add(homeward ? originMarket : destStop);
++        return path;
+     }
+ 
+-    double legLength() {
+-        BlockPos from = legStart();
+-        BlockPos to = anchor();
+-        double dx = to.getX() - from.getX();
+-        double dz = to.getZ() - from.getZ();
++    /** Horizontal distance between two points of a route. */
++    public static double flatDistance(BlockPos a, BlockPos b) {
++        double dx = b.getX() - a.getX();
++        double dz = b.getZ() - a.getZ();
+         return Math.sqrt(dx * dx + dz * dz);
+     }
+ 
+-    /** Moves the party forward to a member's position along the straight line of the leg. */
++    public static double pathLength(List<BlockPos> path) {
++        double length = 0.0;
++        for (int i = 1; i < path.size(); i++) {
++            length += flatDistance(path.get(i - 1), path.get(i));
++        }
++        return length;
++    }
++
++    double legLength() {
++        return pathLength(path());
++    }
++
++    /** Index of the first path point lying further along than {@code distance}. */
++    int pointAfter(double distance) {
++        List<BlockPos> path = path();
++        double along = 0.0;
++        for (int i = 1; i < path.size(); i++) {
++            along += flatDistance(path.get(i - 1), path.get(i));
++            if (along > distance) return i;
++        }
++        return path.size() - 1;
++    }
++
++    /**
++     * Moves the party forward to a member's position. Only the stretch just ahead is considered, so a route
++     * that doubles back on itself can't make the party skip ahead.
++     */
+     void noteTravelled(double x, double z) {
+-        double length = legLength();
+-        if (length < 1.0) return;
+-        BlockPos from = legStart();
+-        BlockPos to = anchor();
+-        double along = ((x - from.getX()) * (to.getX() - from.getX())
+-                + (z - from.getZ()) * (to.getZ() - from.getZ())) / length;
+-        travelled = Math.max(travelled, Math.min(length, along));
++        List<BlockPos> path = path();
++        double start = 0.0;
++        double best = travelled;
++        double bestOff = Double.MAX_VALUE;
++        for (int i = 1; i < path.size(); i++) {
++            BlockPos from = path.get(i - 1);
++            BlockPos to = path.get(i);
++            double length = flatDistance(from, to);
++            if (length >= 1.0 && start + length >= travelled - 8.0 && start <= travelled + 96.0) {
++                double along = ((x - from.getX()) * (to.getX() - from.getX())
++                        + (z - from.getZ()) * (to.getZ() - from.getZ())) / length;
++                along = Math.max(0.0, Math.min(length, along));
++                double px = from.getX() + (to.getX() - from.getX()) * along / length;
++                double pz = from.getZ() + (to.getZ() - from.getZ()) * along / length;
++                double off = Math.hypot(x - px, z - pz);
++                if (off < bestOff && start + along <= travelled + 96.0) {
++                    bestOff = off;
++                    best = start + along;
++                }
++            }
++            start += length;
++        }
++        travelled = Math.max(travelled, best);
+     }
+ 
+     // ------------------------------------------------------------------ leads
+@@ -261,6 +340,9 @@ public final class Trip {
+         tag.putLong("Purse", purse);
+         tag.putDouble("Travelled", travelled);
+         tag.putLong("LegRemaining", legRemaining);
++        tag.putLong("OriginStop", originStop.asLong());
++        tag.putLong("DestStop", destStop.asLong());
++        tag.putLongArray("Route", route.stream().mapToLong(BlockPos::asLong).toArray());
+ 
+         ListTag memberList = new ListTag();
+         for (Member member : members) {
+@@ -296,6 +378,11 @@ public final class Trip {
+         trip.purse = tag.getLong("Purse");
+         trip.travelled = tag.getDouble("Travelled");
+         trip.legRemaining = tag.contains("LegRemaining") ? tag.getLong("LegRemaining") : -1L;
++        if (tag.contains("OriginStop")) trip.originStop = BlockPos.of(tag.getLong("OriginStop"));
++        if (tag.contains("DestStop")) trip.destStop = BlockPos.of(tag.getLong("DestStop"));
++        for (long packed : tag.getLongArray("Route")) {
++            trip.route.add(BlockPos.of(packed));
++        }
+ 
+         ListTag memberList = tag.getList("Members", Tag.TAG_COMPOUND);
+         for (int i = 0; i < memberList.size(); i++) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/DiplomacySendPayload.java b/src/main/java/com/create/EmeraldTycoon/network/DiplomacySendPayload.java
+index 32595a4..27e8c85 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/DiplomacySendPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/DiplomacySendPayload.java
+@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
+ import com.create.EmeraldTycoon.diplomacy.DiplomacyService;
+ import com.create.EmeraldTycoon.menu.DiplomacyMenu;
+ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+@@ -24,13 +25,15 @@ public record DiplomacySendPayload(
+         List<UUID> animals,
+         List<StockLine> cargo,
+         int emeralds,
+-        List<StockLine> wants
++        List<StockLine> wants,
++        List<BlockPos> route
+ ) implements CustomPacketPayload {
+ 
+     public static final int MAX_VILLAGERS = 16;
+     public static final int MAX_ANIMALS = 8;
+     public static final int MAX_CARGO_LINES = 27;
+     public static final int MAX_WANT_LINES = 9;
++    public static final int MAX_ROUTE_POINTS = 16;
+ 
+     public static final Type<DiplomacySendPayload> TYPE =
+             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "diplomacy_send"));
+@@ -46,12 +49,22 @@ public record DiplomacySendPayload(
+         writeLines(buf, p.cargo, MAX_CARGO_LINES);
+         buf.writeVarInt(p.emeralds);
+         writeLines(buf, p.wants, MAX_WANT_LINES);
++        int points = Math.min(MAX_ROUTE_POINTS, p.route.size());
++        buf.writeVarInt(points);
++        for (int i = 0; i < points; i++) buf.writeBlockPos(p.route.get(i));
+     }
+ 
+     private static DiplomacySendPayload read(RegistryFriendlyByteBuf buf) {
+         return new DiplomacySendPayload(buf.readBoolean(), buf.readUUID(),
+                 readIds(buf, MAX_VILLAGERS), readIds(buf, MAX_ANIMALS),
+-                readLines(buf, MAX_CARGO_LINES), buf.readVarInt(), readLines(buf, MAX_WANT_LINES));
++                readLines(buf, MAX_CARGO_LINES), buf.readVarInt(), readLines(buf, MAX_WANT_LINES), readRoute(buf));
++    }
++
++    private static List<BlockPos> readRoute(RegistryFriendlyByteBuf buf) {
++        int size = Math.min(MAX_ROUTE_POINTS, buf.readVarInt());
++        List<BlockPos> out = new ArrayList<>();
++        for (int i = 0; i < size; i++) out.add(buf.readBlockPos());
++        return out;
+     }
+ 
+     private static void writeIds(RegistryFriendlyByteBuf buf, List<UUID> ids, int max) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/DiplomacySyncPayload.java b/src/main/java/com/create/EmeraldTycoon/network/DiplomacySyncPayload.java
+index e343c00..ef93269 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/DiplomacySyncPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/DiplomacySyncPayload.java
+@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.network;
+ 
+ import com.create.EmeraldTycoon.EmeraldTycoonMain;
+ import com.create.EmeraldTycoon.menu.DiplomacyMenu;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+@@ -29,14 +30,21 @@ public record DiplomacySyncPayload(
+         List<TripLine> trips,
+         List<String> reports,
+         String status,
+-        boolean departed
++        boolean departed,
++        BlockPos homeStop,
++        boolean homeInn,
++        int blocksPerDay,
++        List<Waypoint> waypoints
+ ) implements CustomPacketPayload {
+ 
+     public static final int MAX_ENTRIES = 64;
+     public static final int MAX_STOCK = 256;
+ 
+     public record Destination(UUID villageId, String name, ResourceLocation biome, float comfort, String mood,
+-                              int villagers, int beds, int animals, int distance, int travelDays) {}
++                              int villagers, int beds, int animals, int distance, int travelDays,
++                              BlockPos stop, boolean inn, List<BlockPos> lastRoute) {}
++
++    public record Waypoint(BlockPos pos, String name) {}
+ 
+     public record Candidate(UUID id, String name, ResourceLocation profession, int level) {}
+ 
+@@ -69,6 +77,9 @@ public record DiplomacySyncPayload(
+             b.writeVarInt(d.animals());
+             b.writeVarInt(d.distance());
+             b.writeVarInt(d.travelDays());
++            b.writeBlockPos(d.stop());
++            b.writeBoolean(d.inn());
++            writeList(b, d.lastRoute(), MAX_ENTRIES, (inner, pos) -> inner.writeBlockPos(pos));
+         });
+         writeList(buf, p.villagers, MAX_ENTRIES, (b, v) -> {
+             b.writeUUID(v.id());
+@@ -101,6 +112,13 @@ public record DiplomacySyncPayload(
+         writeList(buf, p.reports, MAX_ENTRIES, (b, s) -> b.writeUtf(s));
+         buf.writeUtf(p.status);
+         buf.writeBoolean(p.departed);
++        buf.writeBlockPos(p.homeStop);
++        buf.writeBoolean(p.homeInn);
++        buf.writeVarInt(p.blocksPerDay);
++        writeList(buf, p.waypoints, MAX_ENTRIES, (b, w) -> {
++            b.writeBlockPos(w.pos());
++            b.writeUtf(w.name());
++        });
+     }
+ 
+     private static DiplomacySyncPayload read(RegistryFriendlyByteBuf buf) {
+@@ -109,7 +127,8 @@ public record DiplomacySyncPayload(
+         int minVillagers = buf.readVarInt();
+         List<Destination> destinations = readList(buf, b -> new Destination(b.readUUID(), b.readUtf(),
+                 b.readResourceLocation(), b.readFloat(), b.readUtf(), b.readVarInt(), b.readVarInt(),
+-                b.readVarInt(), b.readVarInt(), b.readVarInt()));
++                b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBlockPos(), b.readBoolean(),
++                readList(b, inner -> inner.readBlockPos())));
+         List<Candidate> villagers = readList(buf, b -> new Candidate(b.readUUID(), b.readUtf(),
+                 b.readResourceLocation(), b.readVarInt()));
+         List<Animal> animals = readList(buf, b -> new Animal(b.readUUID(), b.readUtf(), b.readBoolean(),
+@@ -121,7 +140,9 @@ public record DiplomacySyncPayload(
+                 b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readUtf()));
+         List<String> reports = readList(buf, b -> b.readUtf());
+         return new DiplomacySyncPayload(villageName, bank, minVillagers, destinations, villagers, animals, stock,
+-                shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean());
++                shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean(), buf.readBlockPos(),
++                buf.readBoolean(), buf.readVarInt(),
++                readList(buf, b -> new Waypoint(b.readBlockPos(), b.readUtf())));
+     }
+ 
+     private static void writeStock(RegistryFriendlyByteBuf buf, StockLine line) {
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+index cc80b39..8ae5347 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/ModNetworking.java
+@@ -9,7 +9,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+ @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
+ public final class ModNetworking {
+     // Bump whenever a payload's wire format changes
+-    private static final String PROTOCOL_VERSION = "7";
++    private static final String PROTOCOL_VERSION = "8";
+ 
+     private ModNetworking() {}
+ 
+diff --git a/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java b/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
+index 1b008d0..8871bf1 100644
+--- a/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
++++ b/src/main/java/com/create/EmeraldTycoon/registry/ModBlocks.java
+@@ -6,6 +6,7 @@ import com.create.EmeraldTycoon.block.ExportBlock;
+ import com.create.EmeraldTycoon.block.GeneralMarketBlock;
+ import com.create.EmeraldTycoon.block.ImportBlock;
+ import com.create.EmeraldTycoon.block.ManagementBlock;
++import com.create.EmeraldTycoon.block.MarkerBlock;
+ import net.minecraft.world.item.BlockItem;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.level.block.Block;
+@@ -73,6 +74,23 @@ public final class ModBlocks {
+                     .sound(SoundType.WOOD))
+     );
+ 
++    public static final DeferredBlock<MarkerBlock> CARAVAN_WAYPOINT = registerBlockWithItem(
++            "caravan_waypoint",
++            props -> new MarkerBlock(MarkerBlock.Kind.WAYPOINT, props
++                    .mapColor(MapColor.STONE)
++                    .strength(2.0f, 6.0f)
++                    .sound(SoundType.STONE))
++    );
++
++    public static final DeferredBlock<MarkerBlock> INN_MARKER = registerBlockWithItem(
++            "inn_marker",
++            props -> new MarkerBlock(MarkerBlock.Kind.INN, props
++                    .mapColor(MapColor.WOOD)
++                    .instrument(NoteBlockInstrument.BASS)
++                    .strength(2.0f, 6.0f)
++                    .sound(SoundType.WOOD))
++    );
++
+     private ModBlocks() {}
+ 
+     private static <T extends Block> DeferredBlock<T> registerBlockWithItem(
+diff --git a/src/main/resources/assets/emeraldtycoon/blockstates/caravan_waypoint.json b/src/main/resources/assets/emeraldtycoon/blockstates/caravan_waypoint.json
+new file mode 100644
+index 0000000..6cb32a8
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/blockstates/caravan_waypoint.json
+@@ -0,0 +1,7 @@
++{
++  "variants": {
++    "": {
++      "model": "emeraldtycoon:block/caravan_waypoint"
++    }
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/blockstates/inn_marker.json b/src/main/resources/assets/emeraldtycoon/blockstates/inn_marker.json
+new file mode 100644
+index 0000000..0b80734
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/blockstates/inn_marker.json
+@@ -0,0 +1,7 @@
++{
++  "variants": {
++    "": {
++      "model": "emeraldtycoon:block/inn_marker"
++    }
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/items/caravan_waypoint.json b/src/main/resources/assets/emeraldtycoon/items/caravan_waypoint.json
+new file mode 100644
+index 0000000..1e7b7e0
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/items/caravan_waypoint.json
+@@ -0,0 +1,6 @@
++{
++  "model": {
++    "type": "minecraft:model",
++    "model": "emeraldtycoon:block/caravan_waypoint"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/items/inn_marker.json b/src/main/resources/assets/emeraldtycoon/items/inn_marker.json
+new file mode 100644
+index 0000000..a5d8ed4
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/items/inn_marker.json
+@@ -0,0 +1,6 @@
++{
++  "model": {
++    "type": "minecraft:model",
++    "model": "emeraldtycoon:block/inn_marker"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/lang/en_us.json b/src/main/resources/assets/emeraldtycoon/lang/en_us.json
+index c79dd86..884b8ac 100644
+--- a/src/main/resources/assets/emeraldtycoon/lang/en_us.json
++++ b/src/main/resources/assets/emeraldtycoon/lang/en_us.json
+@@ -1,6 +1,8 @@
+ {
+   "block.emeraldtycoon.management_block": "Village Management Block",
+   "block.emeraldtycoon.diplomacy_block": "Village Diplomacy Block",
++  "block.emeraldtycoon.caravan_waypoint": "Caravan Waypoint",
++  "block.emeraldtycoon.inn_marker": "Inn Marker",
+   "item.emeraldtycoon.emerald_fragment": "Emerald Fragment",
+   "item.emeraldtycoon.enchanted_emerald_block": "Enchanted Emerald Block",
+   "item.emeraldtycoon.compressed_emerald_block": "Compressed Emerald Block",
+diff --git a/src/main/resources/assets/emeraldtycoon/models/block/caravan_waypoint.json b/src/main/resources/assets/emeraldtycoon/models/block/caravan_waypoint.json
+new file mode 100644
+index 0000000..67788d1
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/block/caravan_waypoint.json
+@@ -0,0 +1,7 @@
++{
++  "parent": "minecraft:block/cube_column",
++  "textures": {
++    "end": "minecraft:block/lodestone_top",
++    "side": "minecraft:block/lodestone_side"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/models/block/inn_marker.json b/src/main/resources/assets/emeraldtycoon/models/block/inn_marker.json
+new file mode 100644
+index 0000000..332e6e3
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/block/inn_marker.json
+@@ -0,0 +1,8 @@
++{
++  "parent": "minecraft:block/cube_bottom_top",
++  "textures": {
++    "top": "minecraft:block/barrel_top",
++    "side": "minecraft:block/barrel_side",
++    "bottom": "minecraft:block/barrel_bottom"
++  }
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/models/item/caravan_waypoint.json b/src/main/resources/assets/emeraldtycoon/models/item/caravan_waypoint.json
+new file mode 100644
+index 0000000..623843a
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/item/caravan_waypoint.json
+@@ -0,0 +1,3 @@
++{
++  "parent": "emeraldtycoon:block/caravan_waypoint"
++}
+diff --git a/src/main/resources/assets/emeraldtycoon/models/item/inn_marker.json b/src/main/resources/assets/emeraldtycoon/models/item/inn_marker.json
+new file mode 100644
+index 0000000..35e2c32
+--- /dev/null
++++ b/src/main/resources/assets/emeraldtycoon/models/item/inn_marker.json
+@@ -0,0 +1,3 @@
++{
++  "parent": "emeraldtycoon:block/inn_marker"
++}
+diff --git a/src/main/resources/data/emeraldtycoon/loot_table/blocks/caravan_waypoint.json b/src/main/resources/data/emeraldtycoon/loot_table/blocks/caravan_waypoint.json
+new file mode 100644
+index 0000000..cf9eddc
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/loot_table/blocks/caravan_waypoint.json
+@@ -0,0 +1,21 @@
++{
++  "type": "minecraft:block",
++  "pools": [
++    {
++      "rolls": 1.0,
++      "bonus_rolls": 0.0,
++      "entries": [
++        {
++          "type": "minecraft:item",
++          "name": "emeraldtycoon:caravan_waypoint"
++        }
++      ],
++      "conditions": [
++        {
++          "condition": "minecraft:survives_explosion"
++        }
++      ]
++    }
++  ],
++  "random_sequence": "emeraldtycoon:blocks/caravan_waypoint"
++}
+diff --git a/src/main/resources/data/emeraldtycoon/loot_table/blocks/inn_marker.json b/src/main/resources/data/emeraldtycoon/loot_table/blocks/inn_marker.json
+new file mode 100644
+index 0000000..d51926d
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/loot_table/blocks/inn_marker.json
+@@ -0,0 +1,21 @@
++{
++  "type": "minecraft:block",
++  "pools": [
++    {
++      "rolls": 1.0,
++      "bonus_rolls": 0.0,
++      "entries": [
++        {
++          "type": "minecraft:item",
++          "name": "emeraldtycoon:inn_marker"
++        }
++      ],
++      "conditions": [
++        {
++          "condition": "minecraft:survives_explosion"
++        }
++      ]
++    }
++  ],
++  "random_sequence": "emeraldtycoon:blocks/inn_marker"
++}
+diff --git a/src/main/resources/data/emeraldtycoon/recipe/caravan_waypoint.json b/src/main/resources/data/emeraldtycoon/recipe/caravan_waypoint.json
+new file mode 100644
+index 0000000..deeaa43
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/recipe/caravan_waypoint.json
+@@ -0,0 +1,24 @@
++{
++  "type": "minecraft:crafting_shaped",
++  "category": "misc",
++  "pattern": [
++    "E",
++    "S",
++    "C"
++  ],
++  "key": {
++    "E": {
++      "item": "minecraft:emerald"
++    },
++    "S": {
++      "item": "minecraft:stick"
++    },
++    "C": {
++      "item": "minecraft:cobblestone"
++    }
++  },
++  "result": {
++    "id": "emeraldtycoon:caravan_waypoint",
++    "count": 4
++  }
++}
+diff --git a/src/main/resources/data/emeraldtycoon/recipe/inn_marker.json b/src/main/resources/data/emeraldtycoon/recipe/inn_marker.json
+new file mode 100644
+index 0000000..35dc0d0
+--- /dev/null
++++ b/src/main/resources/data/emeraldtycoon/recipe/inn_marker.json
+@@ -0,0 +1,24 @@
++{
++  "type": "minecraft:crafting_shaped",
++  "category": "misc",
++  "pattern": [
++    " L ",
++    "PBP",
++    "PPP"
++  ],
++  "key": {
++    "L": {
++      "item": "minecraft:lantern"
++    },
++    "B": {
++      "tag": "minecraft:beds"
++    },
++    "P": {
++      "tag": "minecraft:planks"
++    }
++  },
++  "result": {
++    "id": "emeraldtycoon:inn_marker",
++    "count": 1
++  }
++}

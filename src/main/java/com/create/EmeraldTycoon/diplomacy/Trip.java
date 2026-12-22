@@ -53,11 +53,27 @@ public final class Trip {
         boolean stored = false;
         /** Bumped on every store, so an outdated copy left in an unloaded chunk is thrown away. */
         int generation = 0;
+        /** The train they are on, if any. The train then holds their data while it is unloaded. */
+        @Nullable
+        UUID train;
+        /** True once they have got off at the far station on the current leg. */
+        boolean crossed = false;
 
         // not saved
         int missingTicks = 0;
         @Nullable
         BlockPos waypoint;
+        /** Index in the leg's path of the point being walked to; -1 to work it out from the party's position. */
+        int point = -1;
+        @Nullable
+        BlockPos bed;
+        int bedTicks = 0;
+        @Nullable
+        BlockPos stroll;
+        /** The platform seat being walked to. */
+        @Nullable
+        BlockPos seat;
+        int seatTicks = 0;
 
         Member(UUID id, boolean villager, String name) {
             this.id = id;
@@ -68,8 +84,12 @@ public final class Trip {
         /** Copies the live entity's data into this record. False if it can't be saved right now. */
         boolean refresh(Entity entity) {
             CompoundTag tag = new CompoundTag();
-            if (!entity.save(tag)) return false;
+            // save() refuses anyone who is riding, which includes sitting on a train or platform seat
+            if (!entity.saveAsPassenger(tag)) return false;
             tag.remove("leash"); // leads are put back by the trip; a saved one could drop as an item
+            tag.remove("SleepingX"); // whoever is restored somewhere else starts out awake
+            tag.remove("SleepingY");
+            tag.remove("SleepingZ");
             snapshot = tag;
             return true;
         }
@@ -124,6 +144,21 @@ public final class Trip {
     double travelled = 0.0;
     /** Day-time ticks left in the leg when {@link #travelled} was last updated; -1 before the first update. */
     long legRemaining = -1L;
+    /** Where travellers gather and rest at home and abroad: the village's inn, or else its market. */
+    BlockPos originStop;
+    BlockPos destStop;
+    /** Waypoints in the order they are passed on the way there. */
+    final List<BlockPos> route = new ArrayList<>();
+
+    /** Villagers only, riding between two stations instead of walking. */
+    boolean byTrain = false;
+    /** The train to take, or null for any that runs between the stations. */
+    @Nullable
+    UUID trainId;
+    BlockPos originStation = BlockPos.ZERO;
+    BlockPos destStation = BlockPos.ZERO;
+    /** Days spent waiting on the current leg because not everyone had got across yet. */
+    int delayed = 0;
 
     final List<Member> members = new ArrayList<>();
     final List<Goods> cargo = new ArrayList<>();
@@ -139,6 +174,8 @@ public final class Trip {
         this.destVillage = destVillage;
         this.originMarket = originMarket.immutable();
         this.destMarket = destMarket.immutable();
+        this.originStop = this.originMarket;
+        this.destStop = this.destMarket;
         this.travelDays = travelDays;
         this.lastDay = today;
     }
@@ -170,8 +207,17 @@ public final class Trip {
 
     /** Where the members are heading, or waiting, in the current stage. */
     BlockPos anchor() {
-        return stage == Stage.OUTBOUND || stage == Stage.TRADING || stage == Stage.FINISH_DEST
-                ? destMarket : originMarket;
+        if (stage == Stage.PREPARING) return originStop;
+        if (stage == Stage.RETURNING) return originMarket;
+        // A trip called off before leaving is wrapped up where the party was waiting
+        if (stage == Stage.FINISH_HOME) return progress <= 0 ? originStop : originMarket;
+        return destStop;
+    }
+
+    /** True when {@link #anchor()} is an inn that travellers should settle in at. */
+    boolean anchorIsInn() {
+        if (stage == Stage.PREPARING) return !originStop.equals(originMarket);
+        return (stage == Stage.OUTBOUND || stage == Stage.TRADING) && !destStop.equals(destMarket);
     }
 
     // ------------------------------------------------------------------ the route
@@ -183,30 +229,93 @@ public final class Trip {
     void startLeg() {
         travelled = 0.0;
         legRemaining = -1L;
+        for (Member member : members) {
+            member.point = -1;
+            member.bed = null;
+            member.stroll = null;
+            member.seat = null;
+            member.crossed = false;
+        }
     }
 
-    /** Where the current leg began; {@link #anchor()} is where it ends. */
-    BlockPos legStart() {
-        return stage == Stage.OUTBOUND ? originMarket : destMarket;
+    BlockPos boardingStation() {
+        return stage == Stage.RETURNING ? destStation : originStation;
     }
 
-    double legLength() {
-        BlockPos from = legStart();
-        BlockPos to = anchor();
-        double dx = to.getX() - from.getX();
-        double dz = to.getZ() - from.getZ();
+    BlockPos alightingStation() {
+        return stage == Stage.RETURNING ? originStation : destStation;
+    }
+
+    /** The current leg from start to end, through any waypoints. */
+    List<BlockPos> path() {
+        List<BlockPos> path = new ArrayList<>();
+        boolean homeward = stage == Stage.RETURNING || stage == Stage.FINISH_HOME;
+        path.add(homeward ? destStop : originStop);
+        for (int i = 0; i < route.size(); i++) {
+            path.add(route.get(homeward ? route.size() - 1 - i : i));
+        }
+        path.add(homeward ? originMarket : destStop);
+        return path;
+    }
+
+    /** Horizontal distance between two points of a route. */
+    public static double flatDistance(BlockPos a, BlockPos b) {
+        double dx = b.getX() - a.getX();
+        double dz = b.getZ() - a.getZ();
         return Math.sqrt(dx * dx + dz * dz);
     }
 
-    /** Moves the party forward to a member's position along the straight line of the leg. */
+    public static double pathLength(List<BlockPos> path) {
+        double length = 0.0;
+        for (int i = 1; i < path.size(); i++) {
+            length += flatDistance(path.get(i - 1), path.get(i));
+        }
+        return length;
+    }
+
+    double legLength() {
+        return pathLength(path());
+    }
+
+    /** Index of the first path point lying further along than {@code distance}. */
+    int pointAfter(double distance) {
+        List<BlockPos> path = path();
+        double along = 0.0;
+        for (int i = 1; i < path.size(); i++) {
+            along += flatDistance(path.get(i - 1), path.get(i));
+            if (along > distance) return i;
+        }
+        return path.size() - 1;
+    }
+
+    /**
+     * Moves the party forward to a member's position. Only the stretch just ahead is considered, so a route
+     * that doubles back on itself can't make the party skip ahead.
+     */
     void noteTravelled(double x, double z) {
-        double length = legLength();
-        if (length < 1.0) return;
-        BlockPos from = legStart();
-        BlockPos to = anchor();
-        double along = ((x - from.getX()) * (to.getX() - from.getX())
-                + (z - from.getZ()) * (to.getZ() - from.getZ())) / length;
-        travelled = Math.max(travelled, Math.min(length, along));
+        List<BlockPos> path = path();
+        double start = 0.0;
+        double best = travelled;
+        double bestOff = Double.MAX_VALUE;
+        for (int i = 1; i < path.size(); i++) {
+            BlockPos from = path.get(i - 1);
+            BlockPos to = path.get(i);
+            double length = flatDistance(from, to);
+            if (length >= 1.0 && start + length >= travelled - 8.0 && start <= travelled + 96.0) {
+                double along = ((x - from.getX()) * (to.getX() - from.getX())
+                        + (z - from.getZ()) * (to.getZ() - from.getZ())) / length;
+                along = Math.max(0.0, Math.min(length, along));
+                double px = from.getX() + (to.getX() - from.getX()) * along / length;
+                double pz = from.getZ() + (to.getZ() - from.getZ()) * along / length;
+                double off = Math.hypot(x - px, z - pz);
+                if (off < bestOff && start + along <= travelled + 96.0) {
+                    bestOff = off;
+                    best = start + along;
+                }
+            }
+            start += length;
+        }
+        travelled = Math.max(travelled, best);
     }
 
     // ------------------------------------------------------------------ leads
@@ -261,6 +370,16 @@ public final class Trip {
         tag.putLong("Purse", purse);
         tag.putDouble("Travelled", travelled);
         tag.putLong("LegRemaining", legRemaining);
+        tag.putLong("OriginStop", originStop.asLong());
+        tag.putLong("DestStop", destStop.asLong());
+        tag.putLongArray("Route", route.stream().mapToLong(BlockPos::asLong).toArray());
+        tag.putBoolean("ByTrain", byTrain);
+        if (byTrain) {
+            if (trainId != null) tag.putUUID("Train", trainId);
+            tag.putLong("OriginStation", originStation.asLong());
+            tag.putLong("DestStation", destStation.asLong());
+            tag.putInt("Delayed", delayed);
+        }
 
         ListTag memberList = new ListTag();
         for (Member member : members) {
@@ -271,6 +390,8 @@ public final class Trip {
             entry.put("Snapshot", member.snapshot);
             entry.putBoolean("Stored", member.stored);
             entry.putInt("Generation", member.generation);
+            if (member.train != null) entry.putUUID("Train", member.train);
+            entry.putBoolean("Crossed", member.crossed);
             memberList.add(entry);
         }
         tag.put("Members", memberList);
@@ -296,6 +417,18 @@ public final class Trip {
         trip.purse = tag.getLong("Purse");
         trip.travelled = tag.getDouble("Travelled");
         trip.legRemaining = tag.contains("LegRemaining") ? tag.getLong("LegRemaining") : -1L;
+        if (tag.contains("OriginStop")) trip.originStop = BlockPos.of(tag.getLong("OriginStop"));
+        if (tag.contains("DestStop")) trip.destStop = BlockPos.of(tag.getLong("DestStop"));
+        for (long packed : tag.getLongArray("Route")) {
+            trip.route.add(BlockPos.of(packed));
+        }
+        trip.byTrain = tag.getBoolean("ByTrain");
+        if (trip.byTrain) {
+            trip.trainId = tag.hasUUID("Train") ? tag.getUUID("Train") : null;
+            trip.originStation = BlockPos.of(tag.getLong("OriginStation"));
+            trip.destStation = BlockPos.of(tag.getLong("DestStation"));
+            trip.delayed = tag.getInt("Delayed");
+        }
 
         ListTag memberList = tag.getList("Members", Tag.TAG_COMPOUND);
         for (int i = 0; i < memberList.size(); i++) {
@@ -304,6 +437,8 @@ public final class Trip {
             member.snapshot = entry.getCompound("Snapshot");
             member.stored = entry.getBoolean("Stored");
             member.generation = entry.getInt("Generation");
+            member.train = entry.hasUUID("Train") ? entry.getUUID("Train") : null;
+            member.crossed = entry.getBoolean("Crossed");
             trip.members.add(member);
         }
         loadGoods(tag.getList("Cargo", Tag.TAG_COMPOUND), trip.cargo, registries);

@@ -53,6 +53,10 @@ public class DiplomacyMenu extends AbstractContainerMenu {
         return departures;
     }
 
+    public BlockPos getBlockPos() {
+        return blockPos;
+    }
+
     public BlockPos getMarketPos() {
         return marketPos;
     }

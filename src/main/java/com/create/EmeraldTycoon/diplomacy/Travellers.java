@@ -51,6 +51,13 @@ public final class Travellers {
         entity.getPersistentData().putInt(GENERATION, generation);
     }
 
+    /** The same for an entity that is only data at the moment. */
+    static void setGeneration(CompoundTag entity, int generation) {
+        CompoundTag data = entity.getCompound("NeoForgeData");
+        data.putInt(GENERATION, generation);
+        entity.put("NeoForgeData", data);
+    }
+
     /** Adult horses, mules and the like around a market that aren't already on a trip. */
     public static List<AbstractHorse> transportAnimals(ServerLevel level, BlockPos center) {
         AABB box = new AABB(center).inflate(EmeraldTycoonConfig.CENSUS_RADIUS.get());
@@ -99,6 +106,24 @@ public final class Travellers {
         if (mob.isLeashed()) {
             mob.dropLeash(true, false);
         }
+    }
+
+    /** Lets go of anything claimed in a village that was only visited. Claims nearer home are kept. */
+    static void forgetVisit(Villager villager, BlockPos visited, BlockPos home, double radius) {
+        forgetVisit(villager, MemoryModuleType.HOME, visited, home, radius);
+        forgetVisit(villager, MemoryModuleType.JOB_SITE, visited, home, radius);
+        forgetVisit(villager, MemoryModuleType.POTENTIAL_JOB_SITE, visited, home, radius);
+        forgetVisit(villager, MemoryModuleType.MEETING_POINT, visited, home, radius);
+    }
+
+    private static void forgetVisit(Villager villager, MemoryModuleType<GlobalPos> memory, BlockPos visited,
+                                    BlockPos home, double radius) {
+        villager.getBrain().getMemory(memory).ifPresent(at -> {
+            double fromVisited = at.pos().distSqr(visited);
+            if (fromVisited <= radius * radius && fromVisited < at.pos().distSqr(home)) {
+                forget(villager, memory);
+            }
+        });
     }
 
     /** Gives up the villager's bed, workstation and meeting point, for someone who is moving away. */

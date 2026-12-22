@@ -10,13 +10,17 @@ import com.create.EmeraldTycoon.economy.VillageMarketUpdater;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import com.create.EmeraldTycoon.menu.DiplomacyMenu;
+import com.create.EmeraldTycoon.network.DiplomacyActionPayload;
 import com.create.EmeraldTycoon.network.DiplomacySendPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Animal;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Rail;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TrainOption;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TripLine;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Waypoint;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -57,11 +61,25 @@ public final class DiplomacyService {
         if (home == null) {
             PacketDistributor.sendToPlayer(player, new DiplomacySyncPayload("No linked village", 0L,
                     EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), List.of(), List.of(), List.of(), List.of(),
-                    shopVillage, List.of(), List.of(), List.of(), "No linked village within range.", departed));
+                    shopVillage, List.of(), List.of(), List.of(), "No linked village within range.", departed,
+                    menu.getMarketPos(), false, EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), List.of(), false, ""));
             return;
         }
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         TripSavedData trips = TripSavedData.get(level);
+        Markers markers = Markers.get(level);
+        BlockPos homeStop = stopFor(level, markers, menu.getMarketPos());
+        Map<BlockPos, String> known = markers.waypoints(level);
+        List<Waypoint> waypoints = new ArrayList<>();
+        known.forEach((pos, name) -> waypoints.add(new Waypoint(pos, name)));
+        waypoints.sort(Comparator.comparingDouble((Waypoint w) -> Trip.flatDistance(homeStop, w.pos())));
+
+        List<Trains.Station> stations = Trains.stations();
+        List<Trains.Station> homeStations = stationsNear(stations, menu.getBlockPos(), null);
+        Trains.Station homeStation = homeStations.isEmpty() ? null : homeStations.get(0);
+        if (Trains.available()) {
+            markers.setStation(home.getVillageId(), homeStation != null ? homeStation.pos() : null);
+        }
 
         List<Destination> destinations = new ArrayList<>();
         List<StockLine> shopStock = List.of();
@@ -74,7 +92,11 @@ public final class DiplomacyService {
             destinations.add(new Destination(found.villageId(), TravelManager.villageName(found.villageId()), biome,
                     there.getComfortMultiplier(), there.getMoodState().name(), there.getVillagerCount(),
                     there.getBedCount(), info != null ? info.transportAnimals() : 0,
-                    found.distance(), found.travelDays()));
+                    found.distance(), found.travelDays(), stopFor(level, markers, found.market()),
+                    markers.innFor(level, found.market()) != null,
+                    markers.lastRoute(home.getVillageId(), found.villageId()).stream()
+                            .filter(known::containsKey).toList(),
+                    railTo(stations, homeStations, markers, found)));
             if (found.villageId().equals(shopVillage)) {
                 shopStock = stockOf(there);
             }
@@ -103,9 +125,15 @@ public final class DiplomacyService {
             int people = (int) trip.members.stream().filter(m -> m.villager).count();
             int total = Trip.totalDays(trip.type, trip.travelDays);
             String where = "";
-            if (trip.isOnTheMove()) {
+            if (trip.isOnTheMove() && trip.byTrain) {
+                long riding = trip.members.stream().filter(m -> m.train != null).count();
+                long across = trip.members.stream().filter(m -> m.crossed).count();
+                BlockPos at = trip.boardingStation();
+                where = (people - riding - across) + " waiting at the station (x " + at.getX() + ", z " + at.getZ()
+                        + "), " + riding + " on a train, " + across + " across";
+            } else if (trip.isOnTheMove()) {
                 BlockPos at = TravelManager.position(level, trip);
-                where = "x " + at.getX() + ", z " + at.getZ();
+                where = "Currently around x " + at.getX() + ", z " + at.getZ();
             }
             lines.add(new TripLine(trip.id, trip.type == Trip.Type.CARAVAN,
                     TravelManager.villageName(trip.destVillage), trip.stage.label(),
@@ -121,7 +149,9 @@ public final class DiplomacyService {
         PacketDistributor.sendToPlayer(player, new DiplomacySyncPayload(
                 TravelManager.villageName(home.getVillageId()), home.getEmeraldFragments(),
                 EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), destinations, villagers, animals, stockOf(home),
-                shopVillage, shopStock, lines, reports, status, departed));
+                shopVillage, shopStock, lines, reports, status, departed, homeStop, !homeStop.equals(menu.getMarketPos()),
+                EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), waypoints, Trains.available(),
+                homeStation != null ? homeStation.name() : ""));
     }
 
     // ------------------------------------------------------------------ orders
@@ -178,6 +208,7 @@ public final class DiplomacyService {
         // A village left empty is deleted along with its bank and stock
         if (people >= present.size()) return "Someone has to stay behind.";
 
+        if (order.byTrain() && !order.animals().isEmpty()) return "Trains only carry villagers.";
         List<AbstractHorse> available = Travellers.transportAnimals(level, market);
         for (UUID id : order.animals().stream().distinct().toList()) {
             AbstractHorse animal = available.stream().filter(a -> a.getUUID().equals(id)).findFirst().orElse(null);
@@ -186,7 +217,7 @@ public final class DiplomacyService {
             }
             party.add(animal);
         }
-        if (party.size() == people) return "Choose at least one horse, mule or other pack animal.";
+        if (!order.byTrain() && party.size() == people) return "Choose at least one horse, mule or other pack animal.";
 
         // Cargo and money only matter for caravans
         Map<ItemKey, Integer> cargo = new LinkedHashMap<>();
@@ -214,11 +245,45 @@ public final class DiplomacyService {
             }
         }
 
+        Markers markers = Markers.get(level);
+        Link link = null;
+        if (order.byTrain()) {
+            List<Trains.Station> stations = Trains.stations();
+            link = link(stations, stationsNear(stations, menu.getBlockPos(), null), markers, target);
+            if (!link.problem().isEmpty()) return link.problem();
+            if (!order.train().equals(DiplomacyActionPayload.NONE)
+                    && link.trains().stream().noneMatch(t -> t.id().equals(order.train()))) {
+                return "That train no longer runs between these stations.";
+            }
+        }
+        List<BlockPos> route = order.byTrain() ? List.of() : order.route().stream().distinct().toList();
+        if (!markers.waypoints(level).keySet().containsAll(route)) {
+            return "A chosen waypoint has been removed.";
+        }
+        BlockPos originStop = stopFor(level, markers, market);
+        BlockPos destStop = stopFor(level, markers, target.market());
+        List<BlockPos> path = new ArrayList<>();
+        path.add(originStop);
+        path.addAll(route);
+        path.add(destStop);
+        int travelDays = link != null ? link.days() : travelDays(Trip.pathLength(path));
+
         // Everything checks out: take the goods and the people
         UUID tripId = UUID.randomUUID();
         Trip trip = new Trip(tripId, order.caravan() ? Trip.Type.CARAVAN : Trip.Type.MIGRATION,
                 player.getUUID(), home.getVillageId(), target.villageId(), market, target.market(),
-                target.travelDays(), TravelManager.today(level));
+                travelDays, TravelManager.today(level));
+        trip.originStop = originStop;
+        trip.destStop = destStop;
+        if (link != null) {
+            trip.byTrain = true;
+            trip.trainId = order.train().equals(DiplomacyActionPayload.NONE) ? null : order.train();
+            trip.originStation = link.from().pos();
+            trip.destStation = link.to().pos();
+        } else {
+            trip.route.addAll(route);
+            markers.setLastRoute(home.getVillageId(), target.villageId(), route);
+        }
         cargo.forEach((key, count) -> {
             ItemStack stack = key.toStack(1);
             if (home.removeStack(stack, count)) {
@@ -264,10 +329,84 @@ public final class DiplomacyService {
         return marketBE.syncAndGetEconomy(level);
     }
 
+    /** Where travellers wait in a village: its inn, or else the market itself. */
+    private static BlockPos stopFor(ServerLevel level, Markers markers, BlockPos market) {
+        BlockPos inn = markers.innFor(level, market);
+        return inn != null ? inn : market.immutable();
+    }
+
+    // ------------------------------------------------------------------ trains
+
+    /** The stations a train trip would use and the trains between them. {@code problem} is empty if it can be made. */
+    private record Link(@Nullable Trains.Station from, @Nullable Trains.Station to, List<Trains.Service> trains,
+                        String problem) {
+        /** Track between the stations, or 0 if the trip can't be made. */
+        int distance() {
+            return problem.isEmpty() ? (int) Math.ceil(Trains.trackDistance(from, to)) : 0;
+        }
+
+        /** One day for anything up to the configured distance, then rounded up to whole days. */
+        int days() {
+            return Math.max(1, (int) Math.ceil(distance() / (double) EmeraldTycoonConfig.TRAIN_BLOCKS_PER_DAY.get()));
+        }
+    }
+
+    /** Stations belonging to a village, nearest first, with {@code preferred} in front if it still exists. */
+    private static List<Trains.Station> stationsNear(List<Trains.Station> stations, BlockPos center,
+                                                     @Nullable BlockPos preferred) {
+        double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
+        List<Trains.Station> out = new ArrayList<>();
+        for (Trains.Station station : stations) {
+            if (Trip.flatDistance(station.pos(), center) <= radius || station.pos().equals(preferred)) {
+                out.add(station);
+            }
+        }
+        out.sort(Comparator.comparingDouble((Trains.Station s) ->
+                s.pos().equals(preferred) ? -1.0 : Trip.flatDistance(s.pos(), center)));
+        return out;
+    }
+
+    private static Link link(List<Trains.Station> stations, List<Trains.Station> homeStations, Markers markers,
+                             Found target) {
+        if (!Trains.available()) return new Link(null, null, List.of(), "Trains need the Create mod.");
+        List<Trains.Station> there = stationsNear(stations, target.market(), markers.station(target.villageId()));
+        if (homeStations.isEmpty()) {
+            return new Link(null, null, List.of(), "No train station near this Diplomacy Block.");
+        }
+        if (there.isEmpty()) {
+            return new Link(homeStations.get(0), null, List.of(), "That village has no train station.");
+        }
+        Link joined = null;
+        for (Trains.Station from : homeStations) {
+            for (Trains.Station to : there) {
+                if (!from.network().equals(to.network())) continue;
+                List<Trains.Service> trains = Trains.services(from.pos(), to.pos());
+                if (!trains.isEmpty()) return new Link(from, to, trains, "");
+                if (joined == null) {
+                    joined = new Link(from, to, trains, "No scheduled train with seats stops at both stations.");
+                }
+            }
+        }
+        return joined != null ? joined : new Link(homeStations.get(0), there.get(0), List.of(),
+                "The two stations aren't joined by track.");
+    }
+
+    private static Rail railTo(List<Trains.Station> stations, List<Trains.Station> homeStations, Markers markers,
+                               Found target) {
+        Link link = link(stations, homeStations, markers, target);
+        return new Rail(link.from() != null ? link.from().name() : "", link.to() != null ? link.to().name() : "",
+                link.problem(), link.trains().stream()
+                .map(t -> new TrainOption(t.id(), t.name(), t.seats(), t.free())).toList(),
+                link.distance(), link.days());
+    }
+
+    private static int travelDays(double distance) {
+        return Math.max(1, (int) Math.ceil(distance / EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get()));
+    }
+
     /** Every other village with a General Market, nearest first. */
     private static List<Found> destinations(ServerLevel level, BlockPos from, UUID origin) {
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
-        double perDay = EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get();
         Map<UUID, Found> found = new LinkedHashMap<>();
         for (BlockPos market : new ArrayList<>(saveData.getMarketPositions())) {
             if (level.isLoaded(market) && !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity)) {
@@ -281,7 +420,7 @@ public final class DiplomacyService {
             double dx = market.getX() - from.getX();
             double dz = market.getZ() - from.getZ();
             int distance = (int) Math.sqrt(dx * dx + dz * dz);
-            int days = Math.max(1, (int) Math.ceil(distance / perDay));
+            int days = travelDays(distance);
             Found previous = found.get(villageId);
             if (previous == null || distance < previous.distance()) {
                 found.put(villageId, new Found(villageId, market.immutable(), economy, distance, days));

@@ -110,6 +110,11 @@ public final class EmeraldTycoonConfig
             .comment("Distance a caravan or migration covers in one in-game day. Sets the travel time.")
             .defineInRange("caravanBlocksPerDay", 1000, 50, 100000);
 
+    public static final ModConfigSpec.IntValue TRAIN_BLOCKS_PER_DAY = BUILDER
+            .comment("Track covered in one in-game day by villagers travelling with a Create train. Trips up to this",
+                    "long are planned as one day each way; longer ones are rounded up to whole days.")
+            .defineInRange("trainBlocksPerDay", 15000, 100, 1000000);
+
     public static final ModConfigSpec.IntValue CARAVAN_MIN_VILLAGERS = BUILDER
             .comment("Villagers needed to form a trading caravan.")
             .defineInRange("caravanMinVillagers", 3, 1, 16);

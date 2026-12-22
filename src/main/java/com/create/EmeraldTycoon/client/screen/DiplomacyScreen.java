@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.client.screen;
 
+import com.create.EmeraldTycoon.diplomacy.Trip;
 import com.create.EmeraldTycoon.economy.ItemData;
 import com.create.EmeraldTycoon.economy.ItemKey;
 import com.create.EmeraldTycoon.menu.DiplomacyMenu;
@@ -11,12 +12,15 @@ import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Animal;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TrainOption;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.TripLine;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Waypoint;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
@@ -54,6 +58,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
     private enum Step {
         OVERVIEW(""),
         DESTINATION("Choose a destination"),
+        ROUTE("How do they travel?"),
         PARTY("Who is going?"),
         CARGO("What are they taking?"),
         SHOPPING("What should they buy?"),
@@ -67,8 +72,9 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
     }
 
     private static final List<Step> CARAVAN_STEPS =
-            List.of(Step.DESTINATION, Step.PARTY, Step.CARGO, Step.SHOPPING, Step.REVIEW);
-    private static final List<Step> MIGRATION_STEPS = List.of(Step.DESTINATION, Step.PARTY, Step.REVIEW);
+            List.of(Step.DESTINATION, Step.ROUTE, Step.PARTY, Step.CARGO, Step.SHOPPING, Step.REVIEW);
+    private static final List<Step> MIGRATION_STEPS =
+            List.of(Step.DESTINATION, Step.ROUTE, Step.PARTY, Step.REVIEW);
 
     private static final int PANEL_BG = 0xEE121417;
     private static final int PANEL_BORDER = 0xFF2E8B57;
@@ -98,6 +104,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
     private final Map<ItemKey, Integer> cargo = new LinkedHashMap<>();
     private final Map<ItemKey, Integer> wants = new LinkedHashMap<>();
     private int emeralds = 0;
+    private final List<BlockPos> route = new ArrayList<>();
+    private boolean byTrain = false;
+    /** The chosen train, or NONE for any. */
+    private UUID train = DiplomacyActionPayload.NONE;
 
     @Nullable
     private List<Component> tooltip;
@@ -128,7 +138,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         animals.clear();
         cargo.clear();
         wants.clear();
+        route.clear();
         emeralds = 0;
+        byTrain = false;
+        train = DiplomacyActionPayload.NONE;
     }
 
     private void refresh() {
@@ -162,17 +175,26 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         villagers.removeIf(id -> data.villagers().stream().noneMatch(v -> v.id().equals(id)));
         animals.removeIf(id -> data.animals().stream().noneMatch(a -> a.id().equals(id) && a.problem().isEmpty()));
         emeralds = (int) Math.min(emeralds, data.bank() / 9L);
+        route.removeIf(pos -> data.waypoints().stream().noneMatch(w -> w.pos().equals(pos)));
+        Destination d = chosenDestination(data);
+        if (d == null || d.rail().trains().stream().noneMatch(t -> t.id().equals(train))) {
+            train = DiplomacyActionPayload.NONE;
+        }
     }
 
     /** Why the current step can't be left yet, or an empty string. */
     private String blocker(DiplomacySyncPayload data) {
         return switch (step) {
             case DESTINATION -> chosenDestination(data) == null ? "Pick a village" : "";
+            case ROUTE -> {
+                Destination d = chosenDestination(data);
+                yield byTrain && d != null && !d.rail().problem().isEmpty() ? "No train to take" : "";
+            }
             case PARTY -> {
                 int minimum = tab == Tab.CARAVAN ? data.minCaravanVillagers() : 1;
                 if (villagers.size() < minimum) yield "Need " + minimum + "+ villagers";
                 if (villagers.size() >= data.villagers().size()) yield "Leave one at home";
-                yield animals.isEmpty() ? "Need a pack animal" : "";
+                yield animals.isEmpty() && !byTrain ? "Need a pack animal" : "";
             }
             case CARGO -> cargo.isEmpty() && emeralds == 0 ? "Take goods or emeralds" : "";
             default -> "";
@@ -216,6 +238,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         switch (step) {
             case OVERVIEW -> drawOverview(g, data, cx, cy);
             case DESTINATION -> drawDestinations(g, data, cx, cy);
+            case ROUTE -> drawRoute(g, data, cx, cy);
             case PARTY -> drawParty(g, data, cx, cy);
             case CARGO -> drawCargo(g, data, cx, cy);
             case SHOPPING -> drawShopping(g, data, cx, cy);
@@ -273,11 +296,18 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         String animalLine = "Pack animals: " + (parts.isEmpty() ? "none"
                 : String.join(", ", parts) + " (" + ready + " ready)");
         g.drawString(font, PanelText.fit(font, animalLine, 240), x, y, PanelText.TEXT, false);
-        g.drawString(font, "Villagers at home: " + data.villagers().size(), x, y + ROW, PanelText.TEXT, false);
+        g.drawString(font, PanelText.fit(font, "Villagers at home: " + data.villagers().size()
+                + (data.homeInn() ? ", inn: yes" : ", inn: none")
+                + (!data.trains() ? "" : data.homeStation().isEmpty() ? ", station: none" : ", station: yes"), 240),
+                x, y + ROW, PanelText.TEXT, false);
+        if (!data.homeStation().isEmpty() && over(x, y + ROW, 240, ROW)) {
+            tooltip = List.of(Component.literal("Trains leave from " + data.homeStation()));
+        }
 
         int minimum = caravan ? data.minCaravanVillagers() + 1 : 2;
+        boolean rail = data.destinations().stream().anyMatch(d -> d.rail().problem().isEmpty());
         String reason = data.destinations().isEmpty() ? "No other village has a General Market."
-                : ready == 0 ? "Needs a horse, mule or other pack animal."
+                : ready == 0 && !rail ? "Needs a pack animal or a train line."
                 : data.villagers().size() < minimum ? "Needs at least " + minimum + " villagers." : "";
         button(g, x, y + 2 * ROW + 2, 90, caravan ? "New caravan" : "New migration", reason.isEmpty(), () -> {
             resetOrder();
@@ -302,7 +332,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             g.drawString(font, "Day " + t.day() + " of " + t.totalDays() + ", " + t.villagers() + " villagers, "
                     + t.animals() + " animals", x, rowY + ROW - 1, PanelText.MUTED, false);
             if (!t.where().isEmpty() && over(x, rowY, 240, 2 * ROW)) {
-                tooltip = List.of(Component.literal("Currently around " + t.where()));
+                tooltip = List.of(Component.literal(t.where()));
             }
             if (t.cancellable()) {
                 button(g, x + 190, rowY + 3, 50, "Call off", true, () -> PacketDistributor.sendToServer(
@@ -337,23 +367,178 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             g.drawString(font, d.distance() + " blocks, " + days(d.travelDays()) + " each way", x + 4, rowY + 13,
                     PanelText.MUTED, false);
             if (over(x, rowY, 240, 22)) {
-                tooltip = List.of(
+                List<Component> lines = new ArrayList<>(List.of(
                         Component.literal(d.name()).withStyle(ChatFormatting.GREEN),
                         Component.literal("Biome: " + biomeName(d)),
                         Component.literal(String.format(Locale.ROOT, "Comfort: %.2fx (%s)", d.comfort(),
                                 d.mood().toLowerCase(Locale.ROOT).replace('_', ' '))),
                         Component.literal("Villagers: " + d.villagers() + ", beds: " + d.beds()),
                         Component.literal("Pack animals: " + d.animals()),
-                        Component.literal("As of its last visit").withStyle(ChatFormatting.DARK_GRAY));
+                        Component.literal("Inn: " + (d.inn() ? "yes" : "none"))));
+                if (data.trains()) {
+                    lines.add(Component.literal("Train: " + (d.rail().problem().isEmpty()
+                            ? d.rail().from() + " to " + d.rail().to() : "none")));
+                }
+                lines.add(Component.literal("As of its last visit").withStyle(ChatFormatting.DARK_GRAY));
+                tooltip = lines;
             }
             spots.add(new Spot(x, rowY, 240, 22, button -> {
                 if (!destination.equals(d.villageId())) {
                     destination = d.villageId();
                     wants.clear();
+                    route.clear();
+                    route.addAll(d.lastRoute()); // start from the way taken last time
+                    byTrain = false;
+                    train = DiplomacyActionPayload.NONE;
                     refresh();
                 }
             }));
             rowY += 23;
+        }
+    }
+
+    /** Length of the trip one way, through the chosen waypoints. */
+    private int routeLength(DiplomacySyncPayload data, Destination d) {
+        List<BlockPos> path = new ArrayList<>();
+        path.add(data.homeStop());
+        path.addAll(route);
+        path.add(d.stop());
+        return (int) Trip.pathLength(path);
+    }
+
+    private static int travelDays(DiplomacySyncPayload data, int length) {
+        return Math.max(1, (int) Math.ceil(length / (double) Math.max(1, data.blocksPerDay())));
+    }
+
+    private void drawRoute(GuiGraphics g, DiplomacySyncPayload data, int x, int y) {
+        Destination d = chosenDestination(data);
+        if (d == null) {
+            g.drawString(font, "That village is no longer listed.", x, y, PanelText.WARN, false);
+            return;
+        }
+        if (data.trains()) {
+            choice(g, x, y, 80, "On foot", !byTrain, () -> byTrain = false);
+            choice(g, x + 84, y, 80, "By train", byTrain, () -> {
+                byTrain = true;
+                animals.clear();
+                // The one with the most seats is the likeliest to be meant for passengers
+                train = d.rail().trains().isEmpty() ? DiplomacyActionPayload.NONE : d.rail().trains().get(0).id();
+            });
+            y += 18;
+            if (byTrain) {
+                drawTrains(g, d, x, y);
+                return;
+            }
+        }
+        int length = routeLength(data, d);
+        String summary = (route.isEmpty() ? "Direct" : "Via " + route.size()) + ": " + length + " blocks, "
+                + days(travelDays(data, length)) + (tab == Tab.CARAVAN ? " each way" : "");
+        g.drawString(font, summary, x, y + 3, PanelText.TEXT, false);
+        if (!route.isEmpty()) {
+            button(g, x + 200, y, 40, "Clear", true, route::clear);
+        }
+        g.drawString(font, "Click waypoints in the order to pass them", x, y + 17, PanelText.MUTED, false);
+
+        List<Waypoint> list = data.waypoints();
+        if (list.isEmpty()) {
+            g.drawString(font, "No Caravan Waypoints have been placed.", x, y + 32, PanelText.MUTED, false);
+            return;
+        }
+        int visible = data.trains() ? 10 : 12;
+        scroll = Mth.clamp(scroll, 0, Math.max(0, list.size() - visible));
+        BlockPos from = route.isEmpty() ? data.homeStop() : route.get(route.size() - 1);
+        int rowY = y + 29;
+        for (Waypoint w : list.subList(scroll, Math.min(list.size(), scroll + visible))) {
+            int order = route.indexOf(w.pos()) + 1;
+            row(g, x, rowY, 240, ROW, order > 0);
+            g.drawString(font, PanelText.fit(font, (order > 0 ? "[" + order + "] " : "[ ] ") + w.name(), 180),
+                    x + 2, rowY + 2, PanelText.TEXT, false);
+            if (order == 0) {
+                String gap = "+" + (int) Trip.flatDistance(from, w.pos());
+                g.drawString(font, gap, x + 236 - font.width(gap), rowY + 2, PanelText.MUTED, false);
+            }
+            if (over(x, rowY, 240, ROW)) {
+                tooltip = List.of(Component.literal(w.name()),
+                        Component.literal(w.pos().getX() + ", " + w.pos().getY() + ", " + w.pos().getZ())
+                                .withStyle(ChatFormatting.GRAY),
+                        Component.literal((int) Trip.flatDistance(data.homeStop(), w.pos()) + " blocks from home")
+                                .withStyle(ChatFormatting.GRAY));
+            }
+            spots.add(new Spot(x, rowY, 240, ROW, button -> {
+                if (!route.remove(w.pos()) && route.size() < DiplomacySendPayload.MAX_ROUTE_POINTS) {
+                    route.add(w.pos());
+                }
+            }));
+            rowY += ROW;
+        }
+    }
+
+    private void drawTrains(GuiGraphics g, Destination d, int x, int y) {
+        if (!d.rail().problem().isEmpty()) {
+            for (FormattedCharSequence line : font.split(Component.literal(d.rail().problem()), 240)) {
+                g.drawString(font, line, x, y + 3, PanelText.WARN, false);
+                y += ROW;
+            }
+            return;
+        }
+        g.drawString(font, PanelText.fit(font, d.rail().from() + " to " + d.rail().to(), 240), x, y + 3,
+                PanelText.TEXT, false);
+        g.drawString(font, PanelText.fit(font, d.rail().distance() + " blocks of track, " + days(d.rail().travelDays())
+                + (tab == Tab.CARAVAN ? " each way" : "") + ". Which train?", 240), x, y + 17, PanelText.MUTED, false);
+
+        List<TrainOption> list = d.rail().trains();
+        int visible = 9;
+        scroll = Mth.clamp(scroll, 0, Math.max(0, list.size() - visible));
+        int rowY = y + 29;
+        trainRow(g, x, rowY, DiplomacyActionPayload.NONE, "Any of them", "");
+        rowY += ROW;
+        for (TrainOption t : list.subList(scroll, Math.min(list.size(), scroll + visible))) {
+            trainRow(g, x, rowY, t.id(), t.name(), t.seats() + (t.seats() == 1 ? " seat" : " seats"));
+            if (over(x, rowY, 240, ROW)) {
+                tooltip = List.of(Component.literal(t.name()), Component.literal(t.free() + " of " + t.seats()
+                        + " passenger seats free right now").withStyle(ChatFormatting.GRAY));
+            }
+            rowY += ROW;
+        }
+    }
+
+    private void trainRow(GuiGraphics g, int x, int y, UUID id, String name, String detail) {
+        boolean picked = train.equals(id);
+        row(g, x, y, 240, ROW, picked);
+        g.drawString(font, PanelText.fit(font, (picked ? "[x] " : "[ ] ") + name, 180), x + 2, y + 2,
+                PanelText.TEXT, false);
+        g.drawString(font, detail, x + 236 - font.width(detail), y + 2, PanelText.MUTED, false);
+        spots.add(new Spot(x, y, 240, ROW, button -> train = id));
+    }
+
+    /** Passenger seats on the chosen train, or on the biggest one if any will do. */
+    private int trainSeats(DiplomacySyncPayload data) {
+        Destination d = chosenDestination(data);
+        if (d == null) return 0;
+        return d.rail().trains().stream()
+                .filter(t -> train.equals(DiplomacyActionPayload.NONE) || t.id().equals(train))
+                .mapToInt(TrainOption::seats).max().orElse(0);
+    }
+
+    /** The right-hand side of the party step for a trip by train. */
+    private void drawSeats(GuiGraphics g, DiplomacySyncPayload data, int x, int y) {
+        int seats = trainSeats(data);
+        g.drawString(font, "Train seats: " + seats, x, y, PanelText.ACCENT, false);
+        button(g, x, y + ROW + 1, 80, "Fill seats", true, () -> {
+            // Someone always has to stay at home
+            int most = Math.min(Math.min(seats, DiplomacySendPayload.MAX_VILLAGERS), data.villagers().size() - 1);
+            for (Candidate v : data.villagers()) {
+                if (villagers.size() >= most) break;
+                villagers.add(v.id());
+            }
+        });
+        String note = villagers.size() > seats
+                ? "More villagers than seats. The rest wait for the next train."
+                : "Animals can't go by train.";
+        int lineY = y + 3 * ROW;
+        for (FormattedCharSequence line : font.split(Component.literal(note), 116)) {
+            g.drawString(font, line, x, lineY, PanelText.MUTED, false);
+            lineY += 10;
         }
     }
 
@@ -378,6 +563,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         }
 
         int ax = x + 122;
+        if (byTrain) {
+            drawSeats(g, data, ax, y);
+            return;
+        }
         g.drawString(font, "Pack animals: " + animals.size(), ax, y, PanelText.ACCENT, false);
         List<Animal> beasts = data.animals();
         sideScroll = Mth.clamp(sideScroll, 0, Math.max(0, beasts.size() - visible));
@@ -480,11 +669,16 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             return;
         }
         boolean caravan = tab == Tab.CARAVAN;
-        int travel = d.travelDays();
+        int length = routeLength(data, d);
+        int travel = byTrain ? d.rail().travelDays() : travelDays(data, length);
         int total = caravan ? 2 * travel + 2 : travel + 1;
         List<String> lines = new ArrayList<>();
-        lines.add("To " + d.name() + " (" + biomeName(d) + ", " + d.distance() + " blocks)");
-        lines.add(villagers.size() + " villagers, " + animals.size() + " pack animals");
+        lines.add("To " + d.name() + " (" + biomeName(d) + (byTrain ? ", " + d.rail().distance() + " blocks of track)"
+                : ", " + length + " blocks)"));
+        lines.add((byTrain ? "By train from " + d.rail().from() : route.isEmpty() ? "Direct route" : "Via " + route.size() + " waypoints")
+                + (d.inn() ? ", resting at their inn" : ", no inn there"));
+        lines.add(villagers.size() + " villagers, " + (byTrain ? trainSeats(data) + " seats"
+                : animals.size() + " pack animals"));
         if (caravan) {
             int items = cargo.values().stream().mapToInt(Integer::intValue).sum();
             lines.add("Taking " + items + " items and " + emeralds + " emeralds");
@@ -513,7 +707,8 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         boolean caravan = tab == Tab.CARAVAN;
         PacketDistributor.sendToServer(new DiplomacySendPayload(
                 caravan, destination, List.copyOf(villagers), List.copyOf(animals),
-                caravan ? lines(cargo) : List.of(), caravan ? emeralds : 0, caravan ? lines(wants) : List.of()));
+                caravan ? lines(cargo) : List.of(), caravan ? emeralds : 0, caravan ? lines(wants) : List.of(),
+                byTrain ? List.of() : List.copyOf(route), byTrain, train));
     }
 
     // ------------------------------------------------------------------ widgets
@@ -560,6 +755,12 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         g.fill(x, y, x + w, y + h, PanelText.BG);
         if (selected) g.fill(x, y, x + w, y + h, SELECTED);
         else if (over(x, y, w, h)) g.fill(x, y, x + w, y + h, HOVER);
+    }
+
+    /** A button that stays lit while it is the current choice. */
+    private void choice(GuiGraphics g, int x, int y, int w, String label, boolean chosen, Runnable action) {
+        button(g, x, y, w, label, true, action);
+        if (chosen) g.fill(x + 1, y + 1, x + w - 1, y + 13, SELECTED);
     }
 
     private void button(GuiGraphics g, int x, int y, int w, String label, boolean enabled, Runnable action) {

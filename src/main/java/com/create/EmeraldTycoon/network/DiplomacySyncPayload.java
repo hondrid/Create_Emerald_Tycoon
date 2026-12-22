@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.menu.DiplomacyMenu;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -29,14 +30,32 @@ public record DiplomacySyncPayload(
         List<TripLine> trips,
         List<String> reports,
         String status,
-        boolean departed
+        boolean departed,
+        BlockPos homeStop,
+        boolean homeInn,
+        int blocksPerDay,
+        List<Waypoint> waypoints,
+        boolean trains,
+        String homeStation
 ) implements CustomPacketPayload {
 
     public static final int MAX_ENTRIES = 64;
     public static final int MAX_STOCK = 256;
 
     public record Destination(UUID villageId, String name, ResourceLocation biome, float comfort, String mood,
-                              int villagers, int beds, int animals, int distance, int travelDays) {}
+                              int villagers, int beds, int animals, int distance, int travelDays,
+                              BlockPos stop, boolean inn, List<BlockPos> lastRoute, Rail rail) {}
+
+    /**
+     * Travelling there by train. {@code problem} is empty when it is possible. The distance is along the track
+     * and the days are one way.
+     */
+    public record Rail(String from, String to, String problem, List<TrainOption> trains, int distance,
+                       int travelDays) {}
+
+    public record TrainOption(UUID id, String name, int seats, int free) {}
+
+    public record Waypoint(BlockPos pos, String name) {}
 
     public record Candidate(UUID id, String name, ResourceLocation profession, int level) {}
 
@@ -69,6 +88,20 @@ public record DiplomacySyncPayload(
             b.writeVarInt(d.animals());
             b.writeVarInt(d.distance());
             b.writeVarInt(d.travelDays());
+            b.writeBlockPos(d.stop());
+            b.writeBoolean(d.inn());
+            writeList(b, d.lastRoute(), MAX_ENTRIES, (inner, pos) -> inner.writeBlockPos(pos));
+            b.writeUtf(d.rail().from());
+            b.writeUtf(d.rail().to());
+            b.writeUtf(d.rail().problem());
+            writeList(b, d.rail().trains(), MAX_ENTRIES, (inner, t) -> {
+                inner.writeUUID(t.id());
+                inner.writeUtf(t.name());
+                inner.writeVarInt(t.seats());
+                inner.writeVarInt(t.free());
+            });
+            b.writeVarInt(d.rail().distance());
+            b.writeVarInt(d.rail().travelDays());
         });
         writeList(buf, p.villagers, MAX_ENTRIES, (b, v) -> {
             b.writeUUID(v.id());
@@ -101,6 +134,15 @@ public record DiplomacySyncPayload(
         writeList(buf, p.reports, MAX_ENTRIES, (b, s) -> b.writeUtf(s));
         buf.writeUtf(p.status);
         buf.writeBoolean(p.departed);
+        buf.writeBlockPos(p.homeStop);
+        buf.writeBoolean(p.homeInn);
+        buf.writeVarInt(p.blocksPerDay);
+        writeList(buf, p.waypoints, MAX_ENTRIES, (b, w) -> {
+            b.writeBlockPos(w.pos());
+            b.writeUtf(w.name());
+        });
+        buf.writeBoolean(p.trains);
+        buf.writeUtf(p.homeStation);
     }
 
     private static DiplomacySyncPayload read(RegistryFriendlyByteBuf buf) {
@@ -109,7 +151,11 @@ public record DiplomacySyncPayload(
         int minVillagers = buf.readVarInt();
         List<Destination> destinations = readList(buf, b -> new Destination(b.readUUID(), b.readUtf(),
                 b.readResourceLocation(), b.readFloat(), b.readUtf(), b.readVarInt(), b.readVarInt(),
-                b.readVarInt(), b.readVarInt(), b.readVarInt()));
+                b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBlockPos(), b.readBoolean(),
+                readList(b, inner -> inner.readBlockPos()),
+                new Rail(b.readUtf(), b.readUtf(), b.readUtf(), readList(b, inner -> new TrainOption(
+                        inner.readUUID(), inner.readUtf(), inner.readVarInt(), inner.readVarInt())),
+                        b.readVarInt(), b.readVarInt())));
         List<Candidate> villagers = readList(buf, b -> new Candidate(b.readUUID(), b.readUtf(),
                 b.readResourceLocation(), b.readVarInt()));
         List<Animal> animals = readList(buf, b -> new Animal(b.readUUID(), b.readUtf(), b.readBoolean(),
@@ -121,7 +167,9 @@ public record DiplomacySyncPayload(
                 b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readUtf()));
         List<String> reports = readList(buf, b -> b.readUtf());
         return new DiplomacySyncPayload(villageName, bank, minVillagers, destinations, villagers, animals, stock,
-                shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean());
+                shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean(), buf.readBlockPos(),
+                buf.readBoolean(), buf.readVarInt(),
+                readList(buf, b -> new Waypoint(b.readBlockPos(), b.readUtf())), buf.readBoolean(), buf.readUtf());
     }
 
     private static void writeStock(RegistryFriendlyByteBuf buf, StockLine line) {

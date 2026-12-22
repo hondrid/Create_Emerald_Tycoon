@@ -1,6 +1,8 @@
 {
   "block.emeraldtycoon.management_block": "Village Management Block",
   "block.emeraldtycoon.diplomacy_block": "Village Diplomacy Block",
+  "block.emeraldtycoon.caravan_waypoint": "Caravan Waypoint",
+  "block.emeraldtycoon.inn_marker": "Inn Marker",
   "item.emeraldtycoon.emerald_fragment": "Emerald Fragment",
   "item.emeraldtycoon.enchanted_emerald_block": "Enchanted Emerald Block",
   "item.emeraldtycoon.compressed_emerald_block": "Compressed Emerald Block",
