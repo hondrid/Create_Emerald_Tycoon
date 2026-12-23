@@ -36,11 +36,13 @@ public record DiplomacySyncPayload(
         int blocksPerDay,
         List<Waypoint> waypoints,
         boolean trains,
-        String homeStation
+        String homeStation,
+        AutoRoute autoRoute
 ) implements CustomPacketPayload {
 
     public static final int MAX_ENTRIES = 64;
     public static final int MAX_STOCK = 256;
+    private static final int MAX_ROUTE_LINE = 4096;
 
     public record Destination(UUID villageId, String name, ResourceLocation biome, float comfort, String mood,
                               int villagers, int beds, int animals, int distance, int travelDays,
@@ -56,6 +58,13 @@ public record DiplomacySyncPayload(
     public record TrainOption(UUID id, String name, int seats, int free) {}
 
     public record Waypoint(BlockPos pos, String name) {}
+
+    /** The automatic route to a village past the given waypoints. Not {@code ready} while it is worked out. */
+    public record AutoRoute(UUID village, List<BlockPos> stops, boolean ready, int length, int water,
+                            int road, List<BlockPos> points) {
+        public static final AutoRoute NONE =
+                new AutoRoute(DiplomacyActionPayload.NONE, List.of(), false, 0, 0, 0, List.of());
+    }
 
     public record Candidate(UUID id, String name, ResourceLocation profession, int level) {}
 
@@ -143,6 +152,13 @@ public record DiplomacySyncPayload(
         });
         buf.writeBoolean(p.trains);
         buf.writeUtf(p.homeStation);
+        buf.writeUUID(p.autoRoute.village());
+        DiplomacySendPayload.writeRoute(buf, p.autoRoute.stops());
+        buf.writeBoolean(p.autoRoute.ready());
+        buf.writeVarInt(p.autoRoute.length());
+        buf.writeVarInt(p.autoRoute.water());
+        buf.writeVarInt(p.autoRoute.road());
+        writeList(buf, p.autoRoute.points(), MAX_ROUTE_LINE, (b, pos) -> b.writeBlockPos(pos));
     }
 
     private static DiplomacySyncPayload read(RegistryFriendlyByteBuf buf) {
@@ -169,7 +185,9 @@ public record DiplomacySyncPayload(
         return new DiplomacySyncPayload(villageName, bank, minVillagers, destinations, villagers, animals, stock,
                 shopVillage, shopStock, trips, reports, buf.readUtf(), buf.readBoolean(), buf.readBlockPos(),
                 buf.readBoolean(), buf.readVarInt(),
-                readList(buf, b -> new Waypoint(b.readBlockPos(), b.readUtf())), buf.readBoolean(), buf.readUtf());
+                readList(buf, b -> new Waypoint(b.readBlockPos(), b.readUtf())), buf.readBoolean(), buf.readUtf(),
+                new AutoRoute(buf.readUUID(), DiplomacySendPayload.readRoute(buf), buf.readBoolean(),
+                        buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), readList(buf, b -> b.readBlockPos())));
     }
 
     private static void writeStock(RegistryFriendlyByteBuf buf, StockLine line) {

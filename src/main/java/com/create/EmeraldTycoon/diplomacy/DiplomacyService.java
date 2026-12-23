@@ -14,6 +14,7 @@ import com.create.EmeraldTycoon.network.DiplomacyActionPayload;
 import com.create.EmeraldTycoon.network.DiplomacySendPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Animal;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.AutoRoute;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Rail;
@@ -62,7 +63,8 @@ public final class DiplomacyService {
             PacketDistributor.sendToPlayer(player, new DiplomacySyncPayload("No linked village", 0L,
                     EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), List.of(), List.of(), List.of(), List.of(),
                     shopVillage, List.of(), List.of(), List.of(), "No linked village within range.", departed,
-                    menu.getMarketPos(), false, EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), List.of(), false, ""));
+                    menu.getMarketPos(), false, EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), List.of(), false, "",
+                    AutoRoute.NONE));
             return;
         }
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
@@ -83,6 +85,7 @@ public final class DiplomacyService {
 
         List<Destination> destinations = new ArrayList<>();
         List<StockLine> shopStock = List.of();
+        AutoRoute autoRoute = AutoRoute.NONE;
         for (Found found : destinations(level, menu.getMarketPos(), home.getVillageId())) {
             VillageEconomy there = found.economy();
             VillageEconomySaveData.MarketInfo info = saveData.getMarketInfo(found.market());
@@ -95,10 +98,21 @@ public final class DiplomacyService {
                     found.distance(), found.travelDays(), stopFor(level, markers, found.market()),
                     markers.innFor(level, found.market()) != null,
                     markers.lastRoute(home.getVillageId(), found.villageId()).stream()
-                            .filter(known::containsKey).toList(),
+                            .filter(stop -> known.containsKey(stop) || Trip.isPin(stop)).toList(),
                     railTo(stations, homeStations, markers, found)));
             if (found.villageId().equals(shopVillage)) {
                 shopStock = stockOf(there);
+                BlockPos farStop = stopFor(level, markers, found.market());
+                MapArea area = MapArea.between(homeStop, farStop);
+                menu.setMapArea(area);
+                if (menu.wantsAutoRoute() && stopsProblem(menu.getRouteStops(), known, area).isEmpty()) {
+                    RoutePlanner.Plan plan = RoutePlanner.ask(player.getUUID(), level, new RoutePlanner.Request(
+                            homeStop, farStop, menu.getRouteStops()));
+                    autoRoute = new AutoRoute(found.villageId(), menu.getRouteStops(), plan != null,
+                            plan != null ? plan.length() : 0, plan != null ? plan.water() : 0,
+                            plan != null ? plan.road() : 0,
+                            plan != null ? plan.points() : List.of());
+                }
             }
         }
 
@@ -151,7 +165,7 @@ public final class DiplomacyService {
                 EmeraldTycoonConfig.CARAVAN_MIN_VILLAGERS.get(), destinations, villagers, animals, stockOf(home),
                 shopVillage, shopStock, lines, reports, status, departed, homeStop, !homeStop.equals(menu.getMarketPos()),
                 EmeraldTycoonConfig.CARAVAN_BLOCKS_PER_DAY.get(), waypoints, Trains.available(),
-                homeStation != null ? homeStation.name() : ""));
+                homeStation != null ? homeStation.name() : "", autoRoute));
     }
 
     // ------------------------------------------------------------------ orders
@@ -257,14 +271,18 @@ public final class DiplomacyService {
             }
         }
         List<BlockPos> route = order.byTrain() ? List.of() : order.route().stream().distinct().toList();
-        if (!markers.waypoints(level).keySet().containsAll(route)) {
-            return "A chosen waypoint has been removed.";
-        }
         BlockPos originStop = stopFor(level, markers, market);
         BlockPos destStop = stopFor(level, markers, target.market());
+        String stopsProblem = stopsProblem(route, markers.waypoints(level), MapArea.between(originStop, destStop));
+        if (!stopsProblem.isEmpty()) return stopsProblem;
+        RoutePlanner.Plan plan = null;
+        if (order.autoRoute() && !order.byTrain()) {
+            plan = RoutePlanner.ask(player.getUUID(), level, new RoutePlanner.Request(originStop, destStop, route));
+            if (plan == null) return "The route is still being worked out. Try again in a moment.";
+        }
         List<BlockPos> path = new ArrayList<>();
         path.add(originStop);
-        path.addAll(route);
+        path.addAll(plan != null ? plan.points() : route);
         path.add(destStop);
         int travelDays = link != null ? link.days() : travelDays(Trip.pathLength(path));
 
@@ -281,7 +299,18 @@ public final class DiplomacyService {
             trip.originStation = link.from().pos();
             trip.destStation = link.to().pos();
         } else {
-            trip.route.addAll(route);
+            if (plan != null) {
+                trip.foundPoints.addAll(plan.found());
+                trip.roadPoints.addAll(plan.roads());
+            }
+            for (BlockPos point : plan != null ? plan.points() : route) {
+                if (Trip.isPin(point)) {
+                    // Nobody has stood there, so like other found points its height is looked up on the way
+                    point = point.atY(originStop.getY());
+                    trip.foundPoints.add(point);
+                }
+                trip.route.add(point);
+            }
             markers.setLastRoute(home.getVillageId(), target.villageId(), route);
         }
         cargo.forEach((key, count) -> {
@@ -327,6 +356,18 @@ public final class DiplomacyService {
             return null;
         }
         return marketBE.syncAndGetEconomy(level);
+    }
+
+    /** Why a trip can't be sent past these stops, or an empty string. */
+    private static String stopsProblem(List<BlockPos> stops, Map<BlockPos, String> waypoints, MapArea area) {
+        for (BlockPos stop : stops) {
+            if (Trip.isPin(stop)) {
+                if (!area.contains(stop.getX(), stop.getZ())) return "A map pin is too far out of the way.";
+            } else if (!waypoints.containsKey(stop)) {
+                return "A chosen waypoint has been removed.";
+            }
+        }
+        return "";
     }
 
     /** Where travellers wait in a village: its inn, or else the market itself. */

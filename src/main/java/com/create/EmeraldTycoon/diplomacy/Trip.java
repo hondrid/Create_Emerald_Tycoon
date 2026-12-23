@@ -11,7 +11,9 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /** One caravan or migration, from the order until everyone is settled again. */
@@ -65,6 +67,9 @@ public final class Trip {
         BlockPos waypoint;
         /** Index in the leg's path of the point being walked to; -1 to work it out from the party's position. */
         int point = -1;
+        /** The nearest they have been to that point, and how long ago they last got nearer. */
+        double nearest = Double.MAX_VALUE;
+        int stuckTicks = 0;
         @Nullable
         BlockPos bed;
         int bedTicks = 0;
@@ -149,6 +154,10 @@ public final class Trip {
     BlockPos destStop;
     /** Waypoints in the order they are passed on the way there. */
     final List<BlockPos> route = new ArrayList<>();
+    /** Route points in open country that were worked out rather than placed. Their height is only a guess. */
+    final Set<BlockPos> foundPoints = new HashSet<>();
+    /** Route points that follow a road or bridge. Nobody asked for these exact spots, so they can be skipped. */
+    final Set<BlockPos> roadPoints = new HashSet<>();
 
     /** Villagers only, riding between two stations instead of walking. */
     boolean byTrain = false;
@@ -256,6 +265,18 @@ public final class Trip {
         }
         path.add(homeward ? originMarket : destStop);
         return path;
+    }
+
+    /** Higher than any world can be built, so a pin can't be mistaken for a waypoint block. */
+    private static final int PIN_Y = 2040;
+
+    /** A stop chosen on the map, with no block to mark it. Its real height isn't known. */
+    public static BlockPos pin(int x, int z) {
+        return new BlockPos(x, PIN_Y, z);
+    }
+
+    public static boolean isPin(BlockPos stop) {
+        return stop.getY() == PIN_Y;
     }
 
     /** Horizontal distance between two points of a route. */
@@ -373,6 +394,8 @@ public final class Trip {
         tag.putLong("OriginStop", originStop.asLong());
         tag.putLong("DestStop", destStop.asLong());
         tag.putLongArray("Route", route.stream().mapToLong(BlockPos::asLong).toArray());
+        tag.putLongArray("FoundPoints", foundPoints.stream().mapToLong(BlockPos::asLong).toArray());
+        tag.putLongArray("RoadPoints", roadPoints.stream().mapToLong(BlockPos::asLong).toArray());
         tag.putBoolean("ByTrain", byTrain);
         if (byTrain) {
             if (trainId != null) tag.putUUID("Train", trainId);
@@ -421,6 +444,12 @@ public final class Trip {
         if (tag.contains("DestStop")) trip.destStop = BlockPos.of(tag.getLong("DestStop"));
         for (long packed : tag.getLongArray("Route")) {
             trip.route.add(BlockPos.of(packed));
+        }
+        for (long packed : tag.getLongArray("FoundPoints")) {
+            trip.foundPoints.add(BlockPos.of(packed));
+        }
+        for (long packed : tag.getLongArray("RoadPoints")) {
+            trip.roadPoints.add(BlockPos.of(packed));
         }
         trip.byTrain = tag.getBoolean("ByTrain");
         if (trip.byTrain) {

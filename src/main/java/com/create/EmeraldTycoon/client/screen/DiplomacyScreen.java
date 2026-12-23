@@ -9,6 +9,7 @@ import com.create.EmeraldTycoon.network.DiplomacyActionPayload;
 import com.create.EmeraldTycoon.network.DiplomacySendPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Animal;
+import com.create.EmeraldTycoon.network.DiplomacySyncPayload.AutoRoute;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Candidate;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.Destination;
 import com.create.EmeraldTycoon.network.DiplomacySyncPayload.StockLine;
@@ -27,6 +28,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -105,6 +107,13 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
     private final Map<ItemKey, Integer> wants = new LinkedHashMap<>();
     private int emeralds = 0;
     private final List<BlockPos> route = new ArrayList<>();
+    /** Let the server find the way; {@link #route} then only holds the waypoints it must pass. */
+    private boolean autoRoute = true;
+    private final RouteMap map = new RouteMap(route, this::refresh);
+    private boolean showMap = true;
+    private boolean fullMap = false;
+    /** The last automatic route, still drawn while a new one is worked out. */
+    private List<BlockPos> lastLine = List.of();
     private boolean byTrain = false;
     /** The chosen train, or NONE for any. */
     private UUID train = DiplomacyActionPayload.NONE;
@@ -128,6 +137,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
 
     private void goTo(Step next) {
         step = next;
+        fullMap = false;
         scroll = 0;
         sideScroll = 0;
     }
@@ -139,6 +149,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         cargo.clear();
         wants.clear();
         route.clear();
+        lastLine = List.of();
         emeralds = 0;
         byTrain = false;
         train = DiplomacyActionPayload.NONE;
@@ -146,7 +157,20 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
 
     private void refresh() {
         refreshTicks = 0;
-        PacketDistributor.sendToServer(new DiplomacyActionPayload(DiplomacyActionPayload.Action.REFRESH, destination));
+        PacketDistributor.sendToServer(new DiplomacyActionPayload(DiplomacyActionPayload.Action.REFRESH, destination,
+                wantsAutoRoute(), wantsAutoRoute() ? List.copyOf(route) : List.of()));
+    }
+
+    private boolean wantsAutoRoute() {
+        return autoRoute && !byTrain && !destination.equals(DiplomacyActionPayload.NONE);
+    }
+
+    /** The automatic route for the current choices, or null while it is still being worked out. */
+    @Nullable
+    private AutoRoute foundRoute(@Nullable DiplomacySyncPayload data) {
+        if (data == null) return null;
+        AutoRoute found = data.autoRoute();
+        return found.ready() && found.village().equals(destination) && found.stops().equals(route) ? found : null;
     }
 
     @Override
@@ -157,7 +181,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             resetOrder();
             goTo(Step.OVERVIEW);
         }
-        if (++refreshTicks >= 40) {
+        if (++refreshTicks >= (wantsAutoRoute() && foundRoute(menu.getData()) == null ? 10 : 40)) {
             refresh();
         }
     }
@@ -175,7 +199,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         villagers.removeIf(id -> data.villagers().stream().noneMatch(v -> v.id().equals(id)));
         animals.removeIf(id -> data.animals().stream().noneMatch(a -> a.id().equals(id) && a.problem().isEmpty()));
         emeralds = (int) Math.min(emeralds, data.bank() / 9L);
-        route.removeIf(pos -> data.waypoints().stream().noneMatch(w -> w.pos().equals(pos)));
+        route.removeIf(pos -> !Trip.isPin(pos) && data.waypoints().stream().noneMatch(w -> w.pos().equals(pos)));
         Destination d = chosenDestination(data);
         if (d == null || d.rail().trains().stream().noneMatch(t -> t.id().equals(train))) {
             train = DiplomacyActionPayload.NONE;
@@ -188,8 +212,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             case DESTINATION -> chosenDestination(data) == null ? "Pick a village" : "";
             case ROUTE -> {
                 Destination d = chosenDestination(data);
-                yield byTrain && d != null && !d.rail().problem().isEmpty() ? "No train to take" : "";
+                if (byTrain) yield d != null && !d.rail().problem().isEmpty() ? "No train to take" : "";
+                yield autoRoute && foundRoute(data) == null ? "Finding a route..." : "";
             }
+            case REVIEW -> wantsAutoRoute() && foundRoute(data) == null ? "Finding a route..." : "";
             case PARTY -> {
                 int minimum = tab == Tab.CARAVAN ? data.minCaravanVillagers() : 1;
                 if (villagers.size() < minimum) yield "Need " + minimum + "+ villagers";
@@ -210,6 +236,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         this.spots.clear();
         this.tooltip = null;
 
+        if (isMapShown() && fullMap) {
+            drawFullMap(g, menu.getData());
+            return;
+        }
         int x = leftPos, y = topPos;
         g.fill(x, y, x + imageWidth, y + imageHeight, PANEL_BG);
         g.renderOutline(x, y, imageWidth, imageHeight, PANEL_BORDER);
@@ -388,6 +418,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
                     wants.clear();
                     route.clear();
                     route.addAll(d.lastRoute()); // start from the way taken last time
+                    lastLine = List.of();
                     byTrain = false;
                     train = DiplomacyActionPayload.NONE;
                     refresh();
@@ -397,8 +428,10 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         }
     }
 
-    /** Length of the trip one way, through the chosen waypoints. */
+    /** Length of the trip one way: along the automatic route, or straight between the chosen waypoints. */
     private int routeLength(DiplomacySyncPayload data, Destination d) {
+        AutoRoute found = autoRoute ? foundRoute(data) : null;
+        if (found != null) return found.length();
         List<BlockPos> path = new ArrayList<>();
         path.add(data.homeStop());
         path.addAll(route);
@@ -417,34 +450,61 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             return;
         }
         if (data.trains()) {
-            choice(g, x, y, 80, "On foot", !byTrain, () -> byTrain = false);
+            choice(g, x, y, 80, "On foot", !byTrain, () -> {
+                byTrain = false;
+                refresh();
+            });
             choice(g, x + 84, y, 80, "By train", byTrain, () -> {
                 byTrain = true;
                 animals.clear();
                 // The one with the most seats is the likeliest to be meant for passengers
                 train = d.rail().trains().isEmpty() ? DiplomacyActionPayload.NONE : d.rail().trains().get(0).id();
             });
-            y += 18;
-            if (byTrain) {
-                drawTrains(g, d, x, y);
-                return;
+        } else {
+            g.drawString(font, "On foot", x, y + 3, PanelText.TEXT, false);
+        }
+        if (!byTrain) {
+            choice(g, x + 168, y, 72, "Auto: " + (autoRoute ? "on" : "off"), autoRoute, () -> {
+                autoRoute = !autoRoute;
+                refresh();
+            });
+            if (over(x + 168, y, 72, 14)) {
+                tooltip = List.of(Component.literal("Finds an easy way around water and cliffs."),
+                        Component.literal("Uses roads and bridges it has seen, and").withStyle(ChatFormatting.GRAY),
+                        Component.literal("waypoints up to 24 blocks apart, e.g. in tunnels.").withStyle(ChatFormatting.GRAY));
             }
         }
-        int length = routeLength(data, d);
-        String summary = (route.isEmpty() ? "Direct" : "Via " + route.size()) + ": " + length + " blocks, "
-                + days(travelDays(data, length)) + (tab == Tab.CARAVAN ? " each way" : "");
-        g.drawString(font, summary, x, y + 3, PanelText.TEXT, false);
-        if (!route.isEmpty()) {
-            button(g, x + 200, y, 40, "Clear", true, route::clear);
+        y += 18;
+        if (byTrain) {
+            drawTrains(g, d, x, y);
+            return;
         }
-        g.drawString(font, "Click waypoints in the order to pass them", x, y + 17, PanelText.MUTED, false);
+        g.drawString(font, PanelText.fit(font, routeSummary(data, d), 196), x, y + 3, PanelText.TEXT, false);
+        if (!route.isEmpty()) {
+            button(g, x + 200, y, 40, "Clear", true, () -> {
+                route.clear();
+                refresh();
+            });
+        }
+        String water = waterWarning(data);
+        g.drawString(font, PanelText.fit(font, !water.isEmpty() ? water : !roadNote(data).isEmpty() ? roadNote(data)
+                : showMap ? "Click the map to send them another way" : "Click waypoints to pass them in order", 196),
+                x, y + 17, !water.isEmpty() ? PanelText.WARN : PanelText.MUTED, false);
+        button(g, x + 200, y + 15, 40, showMap ? "List" : "Map", true, () -> showMap = !showMap);
+        if (showMap) {
+            drawMap(g, data, d, x, y + 30, 240, 117);
+            mapButton(g, x + 211, y + 32 + 3 * 15, "Full", () -> fullMap = true);
+            return;
+        }
 
-        List<Waypoint> list = data.waypoints();
+        List<Waypoint> list = new ArrayList<>();
+        route.stream().filter(Trip::isPin).forEach(pin -> list.add(new Waypoint(pin, "Map pin")));
+        list.addAll(data.waypoints());
         if (list.isEmpty()) {
             g.drawString(font, "No Caravan Waypoints have been placed.", x, y + 32, PanelText.MUTED, false);
             return;
         }
-        int visible = data.trains() ? 10 : 12;
+        int visible = 10;
         scroll = Mth.clamp(scroll, 0, Math.max(0, list.size() - visible));
         BlockPos from = route.isEmpty() ? data.homeStop() : route.get(route.size() - 1);
         int rowY = y + 29;
@@ -459,7 +519,8 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
             }
             if (over(x, rowY, 240, ROW)) {
                 tooltip = List.of(Component.literal(w.name()),
-                        Component.literal(w.pos().getX() + ", " + w.pos().getY() + ", " + w.pos().getZ())
+                        Component.literal(w.pos().getX() + ", " + (Trip.isPin(w.pos()) ? "" : w.pos().getY() + ", ")
+                                + w.pos().getZ())
                                 .withStyle(ChatFormatting.GRAY),
                         Component.literal((int) Trip.flatDistance(data.homeStop(), w.pos()) + " blocks from home")
                                 .withStyle(ChatFormatting.GRAY));
@@ -468,9 +529,85 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
                 if (!route.remove(w.pos()) && route.size() < DiplomacySendPayload.MAX_ROUTE_POINTS) {
                     route.add(w.pos());
                 }
+                if (autoRoute) refresh();
             }));
             rowY += ROW;
         }
+    }
+
+    private String routeSummary(DiplomacySyncPayload data, Destination d) {
+        if (autoRoute && foundRoute(data) == null) return "Finding a route...";
+        int length = routeLength(data, d);
+        return (autoRoute ? "Auto" : route.isEmpty() ? "Direct" : "Via " + route.size()) + ": " + length + " blocks, "
+                + days(travelDays(data, length)) + (tab == Tab.CARAVAN ? " each way" : "");
+    }
+
+    private String waterWarning(DiplomacySyncPayload data) {
+        AutoRoute found = autoRoute ? foundRoute(data) : null;
+        return found != null && found.water() > 0 ? "Crosses about " + found.water() + " blocks of water" : "";
+    }
+
+    private String roadNote(DiplomacySyncPayload data) {
+        AutoRoute found = autoRoute ? foundRoute(data) : null;
+        return found != null && found.road() >= 16 ? "Follows " + found.road() + " blocks of road and bridge" : "";
+    }
+
+    // ------------------------------------------------------------------ map
+
+    private boolean isMapShown() {
+        return step == Step.ROUTE && showMap && !byTrain && menu.getData() != null
+                && chosenDestination(menu.getData()) != null;
+    }
+
+    private void drawMap(GuiGraphics g, DiplomacySyncPayload data, Destination d, int x, int y, int w, int h) {
+        AutoRoute found = autoRoute ? foundRoute(data) : null;
+        if (found != null) lastLine = found.points();
+        List<BlockPos> line = new ArrayList<>();
+        line.add(data.homeStop());
+        line.addAll(autoRoute ? lastLine : route);
+        line.add(d.stop());
+
+        List<RouteMap.Place> villages = new ArrayList<>();
+        for (Destination other : data.destinations()) {
+            if (other != d) villages.add(new RouteMap.Place(other.stop(), other.name()));
+        }
+        List<RouteMap.Place> waypoints = data.waypoints().stream()
+                .map(point -> new RouteMap.Place(point.pos(), point.name())).toList();
+        List<Component> hovered = map.render(g, font, x, y, w, h, new RouteMap.View(d.villageId(),
+                new RouteMap.Place(data.homeStop(), data.villageName()), new RouteMap.Place(d.stop(), d.name()),
+                villages, waypoints, line, !autoRoute || found != null), menu.getNewMapTiles(), mouseX, mouseY);
+        mapButton(g, x + w - 29, y + 2, "+", () -> map.zoom(-1));
+        mapButton(g, x + w - 29, y + 17, "-", () -> map.zoom(1));
+        mapButton(g, x + w - 29, y + 32, "Fit", map::fit);
+        if (!over(x + w - 29, y + 2, 27, 59)) tooltip = hovered;
+    }
+
+    private void mapButton(GuiGraphics g, int x, int y, String label, Runnable action) {
+        button(g, x, y, 27, label, true, action);
+    }
+
+    /** The map over the whole window, with only what matters for the route around it. */
+    private void drawFullMap(GuiGraphics g, DiplomacySyncPayload data) {
+        prune(data);
+        Destination d = chosenDestination(data);
+        if (d == null) return;
+        g.fill(0, 0, width, height, PanelText.BG);
+        String water = waterWarning(data);
+        g.drawString(font, PanelText.fit(font, routeSummary(data, d) + (!water.isEmpty() ? ". " + water
+                        : roadNote(data).isEmpty() ? "" : ". " + roadNote(data)),
+                width - 180), 8, 8, water.isEmpty() ? PanelText.TEXT : PanelText.WARN, false);
+        choice(g, width - 166, 4, 60, "Auto: " + (autoRoute ? "on" : "off"), autoRoute, () -> {
+            autoRoute = !autoRoute;
+            refresh();
+        });
+        button(g, width - 102, 4, 44, "Clear", !route.isEmpty(), () -> {
+            route.clear();
+            refresh();
+        });
+        button(g, width - 54, 4, 46, "Done", true, () -> fullMap = false);
+        drawMap(g, data, d, 8, 22, width - 16, height - 44);
+        g.drawString(font, PanelText.fit(font, "Click to add a pin or pick a waypoint. Drag to move, scroll to zoom.",
+                width - 16), 8, height - 15, PanelText.MUTED, false);
     }
 
     private void drawTrains(GuiGraphics g, Destination d, int x, int y) {
@@ -675,7 +812,8 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         List<String> lines = new ArrayList<>();
         lines.add("To " + d.name() + " (" + biomeName(d) + (byTrain ? ", " + d.rail().distance() + " blocks of track)"
                 : ", " + length + " blocks)"));
-        lines.add((byTrain ? "By train from " + d.rail().from() : route.isEmpty() ? "Direct route" : "Via " + route.size() + " waypoints")
+        lines.add((byTrain ? "By train from " + d.rail().from() : (autoRoute ? "Auto route" : "Direct route")
+                + (route.isEmpty() ? "" : " via " + route.size() + (route.size() == 1 ? " waypoint" : " waypoints")))
                 + (d.inn() ? ", resting at their inn" : ", no inn there"));
         lines.add(villagers.size() + " villagers, " + (byTrain ? trainSeats(data) + " seats"
                 : animals.size() + " pack animals"));
@@ -708,7 +846,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
         PacketDistributor.sendToServer(new DiplomacySendPayload(
                 caravan, destination, List.copyOf(villagers), List.copyOf(animals),
                 caravan ? lines(cargo) : List.of(), caravan ? emeralds : 0, caravan ? lines(wants) : List.of(),
-                byTrain ? List.of() : List.copyOf(route), byTrain, train));
+                byTrain ? List.of() : List.copyOf(route), byTrain, train, autoRoute));
     }
 
     // ------------------------------------------------------------------ widgets
@@ -812,6 +950,7 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
 
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
+        if (isMapShown() && fullMap) return; // the map covers it
         g.drawString(font, title, 8, 6, PanelText.TEXT, false);
     }
 
@@ -832,12 +971,53 @@ public class DiplomacyScreen extends AbstractContainerScreen<DiplomacyMenu> {
                 return true;
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        if (isMapShown() && map.contains(mouseX, mouseY)) {
+            map.press(mouseX, mouseY);
+            return true;
+        }
+        return isMapShown() && fullMap || super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (map.isPressed()) {
+            map.drag(mouseX, mouseY, dragX, dragY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (map.isPressed()) {
+            map.release(mouseX, mouseY);
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && isMapShown() && fullMap) {
+            fullMap = false;
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        map.close();
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         int change = scrollY > 0 ? -1 : 1;
+        if (isMapShown()) {
+            if (map.contains(mouseX, mouseY) && !map.isPressed()) map.zoom(change, mouseX, mouseY);
+            return true;
+        }
         // The right-hand animal list and the inventory grid scroll on their own
         boolean side = step == Step.PARTY && mouseX >= leftPos + 130
                 || step == Step.SHOPPING && mouseY >= topPos + 116;

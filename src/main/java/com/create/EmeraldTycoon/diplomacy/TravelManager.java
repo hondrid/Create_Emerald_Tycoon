@@ -72,6 +72,10 @@ public final class TravelManager {
     private static final double INN_DISTANCE = 20.0;
     /** How close counts as having passed a waypoint. */
     private static final double WAYPOINT_REACHED = 5.0;
+    /** The same for a point of an automatic route, which may be up a tree or in a pond. */
+    private static final double FOUND_POINT_REACHED = 16.0;
+    /** Someone who gets no nearer to a point for this long tries the next one instead. */
+    private static final int STUCK_LIMIT = 1200;
     /** An animal further than this from its villager heads towards them. */
     private static final double LEAD_SLACK = 3.0;
     /** Longest distance at which a lead is put on. */
@@ -427,8 +431,8 @@ public final class TravelManager {
             if (length > 0.0 && trip.travelled <= start + length) {
                 double into = trip.travelled - start;
                 // Close to a waypoint use the waypoint itself, which keeps tunnels and bridges working
-                if (i > 1 && into < 12.0) return from;
-                if (i < path.size() - 1 && length - into < 12.0) return to;
+                if (i > 1 && into < 12.0 && !trip.foundPoints.contains(from)) return from;
+                if (i < path.size() - 1 && length - into < 12.0 && !trip.foundPoints.contains(to)) return to;
                 double part = into / length;
                 int x = (int) Math.floor(from.getX() + (to.getX() - from.getX()) * part);
                 int z = (int) Math.floor(from.getZ() + (to.getZ() - from.getZ()) * part);
@@ -501,6 +505,9 @@ public final class TravelManager {
         boolean lastPoint = true;
         if (trip.isOnTheMove() && !trip.byTrain) {
             target = nextPoint(trip, member, mob);
+            if (trip.foundPoints.contains(target) && level.isLoaded(target)) {
+                target = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, target);
+            }
             lastPoint = member.point == trip.path().size() - 1;
         }
 
@@ -557,12 +564,29 @@ public final class TravelManager {
         int last = path.size() - 1;
         if (member.point < 1 || member.point > last) {
             member.point = trip.pointAfter(trip.travelled);
+            member.nearest = Double.MAX_VALUE;
         }
-        while (member.point < last && horizontalDistance(mob, path.get(member.point)) <= WAYPOINT_REACHED) {
-            member.point++;
-            member.waypoint = null;
+        while (member.point < last && horizontalDistance(mob, path.get(member.point))
+                <= (trip.foundPoints.contains(path.get(member.point)) ? FOUND_POINT_REACHED : WAYPOINT_REACHED)) {
+            skipPoint(member);
+        }
+        BlockPos point = path.get(member.point);
+        double distance = horizontalDistance(mob, point);
+        if (distance < member.nearest - 1.0) {
+            member.nearest = distance;
+            member.stuckTicks = 0;
+        } else if (++member.stuckTicks > STUCK_LIMIT && member.point < last
+                && (trip.foundPoints.contains(point) || trip.roadPoints.contains(point))) {
+            skipPoint(member); // e.g. a bridge that has been broken since
         }
         return path.get(member.point);
+    }
+
+    private static void skipPoint(Trip.Member member) {
+        member.point++;
+        member.waypoint = null;
+        member.nearest = Double.MAX_VALUE;
+        member.stuckTicks = 0;
     }
 
     private static boolean isAtInn(ServerLevel level, Trip trip, Trip.Member villager) {

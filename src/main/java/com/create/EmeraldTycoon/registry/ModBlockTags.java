@@ -11,6 +11,8 @@ public final class ModBlockTags {
     public static final TagKey<Block> EXPORT_FUNNELS = create("export_funnels");
     /** Blocks that pull from the inventory above them (hoppers, chutes). */
     public static final TagKey<Block> EXPORT_PULLERS_BELOW = create("export_pullers_below");
+    /** What roads are made of. Bridges are recognised by the water under them, whatever they are made of. */
+    public static final TagKey<Block> ROAD_SURFACES = create("road_surfaces");
 
     private ModBlockTags() {}
 
