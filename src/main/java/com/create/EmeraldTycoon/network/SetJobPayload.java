@@ -7,6 +7,7 @@ import com.create.EmeraldTycoon.economy.ProfessionTables;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
@@ -83,7 +84,8 @@ public record SetJobPayload(UUID villagerId, String item, boolean applyToProfess
             List<Villager> targets = new ArrayList<>();
             if (payload.applyToProfession) {
                 for (Villager v : VillagerRoster.nearby(level, market)) {
-                    if (v.getVillagerData().getProfession() == target.getVillagerData().getProfession()) {
+                    if (v.getVillagerData().getProfession() == target.getVillagerData().getProfession()
+                            && (v == target || !BuilderJobs.isBuilder(economy.getJobAssignment(v.getUUID())))) {
                         targets.add(v);
                     }
                 }

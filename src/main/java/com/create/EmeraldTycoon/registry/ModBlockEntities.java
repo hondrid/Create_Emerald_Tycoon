@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.ExportBlockEntity;
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
 import com.create.EmeraldTycoon.block.entity.ImportBlockEntity;
+import com.create.EmeraldTycoon.block.entity.ProjectBlockEntity;
 
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -39,6 +40,15 @@ public final class ModBlockEntities {
                     () -> BlockEntityType.Builder.of(
                     		ExportBlockEntity::new,
                             ModBlocks.EXPORT_BLOCK.get()
+                    ).build(null)
+            );
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ProjectBlockEntity>> PROJECT_BLOCK =
+            BLOCK_ENTITIES.register(
+                    "project_block",
+                    () -> BlockEntityType.Builder.of(
+                            ProjectBlockEntity::new,
+                            ModBlocks.PROJECT_BLOCK.get()
                     ).build(null)
             );
 

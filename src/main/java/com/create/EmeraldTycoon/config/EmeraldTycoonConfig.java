@@ -80,6 +80,18 @@ public final class EmeraldTycoonConfig
             .comment("Profession XP a fully supplied villager gains per day. 0 disables.")
             .defineInRange("dailyVillagerXp", 2, 0, 100);
 
+    public static final ModConfigSpec.DoubleValue LEVEL_PRODUCTION_BONUS = BUILDER
+            .comment("Each level a villager has gained beyond a product's tier adds this much to that product's daily output,",
+                    "so earlier recipes keep getting better as they level up. 0.25 = +25% per level (a level 3 villager makes a tier 1 product at x1.5).",
+                    "What the product uses up does not change. 0 turns the bonus off.")
+            .defineInRange("levelProductionBonus", 0.25, 0.0, 2.0);
+
+    public static final ModConfigSpec.DoubleValue BIOME_PRODUCTION_STRENGTH = BUILDER
+            .comment("How strongly the biome changes how much a villager makes. Output is divided by the biome's scarcity for the product's",
+                    "category (biome_multipliers.json) raised to this power: 1.0 = full effect (scarcity 1.25 makes 20% less, 0.8 makes 25% more),",
+                    "0.5 = about half the effect, 0 = the biome is ignored. Prices and stock targets are not affected.")
+            .defineInRange("biomeProductionStrength", 1.0, 0.0, 2.0);
+
     public static final ModConfigSpec.BooleanValue REQUESTS_ENABLED = BUILDER
             .comment("Crafting requests: players pay a fee and a villager crafts an item from the village stock. False turns the feature off.")
             .define("requestsEnabled", true);
@@ -151,6 +163,14 @@ public final class EmeraldTycoonConfig
     public static final ModConfigSpec.IntValue LITTER_MAX_ITEMS = BUILDER
             .comment("No more litter appears while this many litter stacks are lying around the village.")
             .defineInRange("litterMaxStacks", 32, 1, 512);
+
+    public static final ModConfigSpec.IntValue PROJECT_BLOCKS_PER_BUILDER = BUILDER
+            .comment("Blocks one assigned builder adds to a village project per day, before comfort.")
+            .defineInRange("projectBlocksPerBuilder", 8, 1, 512);
+
+    public static final ModConfigSpec.IntValue PROJECT_MAX_BLOCKS = BUILDER
+            .comment("Largest schematic, in blocks, that a Project Block accepts.")
+            .defineInRange("projectMaxBlocks", 20000, 16, 100000);
 
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();

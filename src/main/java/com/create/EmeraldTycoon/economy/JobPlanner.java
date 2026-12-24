@@ -1,6 +1,7 @@
 package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
@@ -43,8 +44,8 @@ public final class JobPlanner {
             return IDLE_PLAN;
         }
         ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
-        if (IDLE.equals(assigned)) {
-            return IDLE_PLAN;
+        if (IDLE.equals(assigned) || BuilderJobs.isBuilder(assigned)) {
+            return IDLE_PLAN; // builders give up their own production
         }
         ProfessionTables.Entry chosen = find(pool, assigned);
         return new Plan(chosen != null ? chosen : pool.get(random.nextInt(pool.size())));
@@ -103,7 +104,7 @@ public final class JobPlanner {
             return List.of();
         }
         ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
-        if (IDLE.equals(assigned)) {
+        if (IDLE.equals(assigned) || BuilderJobs.isBuilder(assigned)) {
             return List.of();
         }
         Map<Item, Double> sum = new LinkedHashMap<>();

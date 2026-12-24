@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.client.screen;
 
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import com.create.EmeraldTycoon.economy.JobPlanner;
 import com.create.EmeraldTycoon.economy.VillagerRoster.VillagerInfo;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
@@ -135,7 +136,9 @@ final class JobsPanel {
         g.drawString(font, PanelText.fit(font, sel.name(), dw - 8), dx + 4, y + 3, PanelText.ACCENT, false);
         String sub = PanelText.professionLabel(sel.professionId()) + "  Lv " + sel.level();
         g.drawString(font, PanelText.fit(font, sub, dw - 8), dx + 4, y + 13, PanelText.TEXT, false);
-        String current = idle ? "Doing: resting (no job)"
+        boolean building = BuilderJobs.isBuilder(jobs.assigned());
+        String current = building ? "Doing: village project"
+                : idle ? "Doing: resting (no job)"
                 : jobs.assigned() == null ? "Making: random pick"
                 : "Making: " + nameOf(jobs.assigned());
         g.drawString(font, PanelText.fit(font, current, dw - 8), dx + 4, y + 24,
@@ -180,7 +183,8 @@ final class JobsPanel {
                         locked ? PanelText.MUTED : textColor, false);
                 String detail = locked
                         ? "Unlocks at level " + option.tier()
-                        : String.format(Locale.ROOT, "Tier %d  %.1f/day  stock %d", option.tier(), option.yieldPerDay(), option.stock());
+                        : String.format(Locale.ROOT, "Tier %d  %.1f/day%s  stock %d",
+                                option.tier(), option.yieldPerDay(), levelBonusText(option), option.stock());
                 g.drawString(font, PanelText.fit(font, detail, textW), tx, oy + 10,
                         locked ? PanelText.WARN : PanelText.MUTED, false);
                 g.drawString(font, PanelText.fit(font, inputsText(option), textW), tx, oy + 18,
@@ -202,7 +206,8 @@ final class JobsPanel {
             int pct = Math.round(jobs.supply() * 100.0f);
             int supplyColor = jobs.supply() >= 0.999f ? PanelText.ACCENT : jobs.supply() >= 0.5f ? PanelText.WARN : PanelText.BAD;
             String pctText = "supplied " + pct + "%";
-            String label = idle ? "Needs (resting)"
+            String label = BuilderJobs.isBuilder(jobs.assigned()) ? "Needs (building)"
+                    : idle ? "Needs (resting)"
                     : jobs.assigned() == null ? "Needs (random pick)"
                     : "Needs (making " + nameOf(jobs.assigned()) + ")";
             int labelW = dw - 14 - font.width(pctText);
@@ -280,6 +285,9 @@ final class JobsPanel {
             tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
                     + " in the village").withStyle(ChatFormatting.GRAY));
         }
+        if (option != null && !locked) {
+            addYieldBreakdown(tip, option, sel);
+        }
         if (option != null) {
             tip.add(Component.literal(option.inputs().isEmpty() ? "Uses nothing extra to make" : "Uses each day it is made:")
                     .withStyle(ChatFormatting.YELLOW));
@@ -289,6 +297,37 @@ final class JobsPanel {
             }
         }
         return tip;
+    }
+
+    /** " +50% lvl" once the villager has outgrown the product's tier, otherwise nothing. */
+    private static String levelBonusText(JobOption option) {
+        return option.levelMult() > 1.005f
+                ? String.format(Locale.ROOT, "  +%d%% lvl", Math.round((option.levelMult() - 1.0f) * 100.0f))
+                : "";
+    }
+
+    /** Where the day's output comes from: the recipe, the villager's experience, the biome and the village's comfort. */
+    private void addYieldBreakdown(List<Component> tip, JobOption option, VillagerInfo sel) {
+        tip.add(Component.literal(String.format(Locale.ROOT, "Makes %.2f a day:", option.yieldPerDay()))
+                .withStyle(ChatFormatting.YELLOW));
+        tip.add(Component.literal("  Recipe: " + formatAmount(option.baseAmount())).withStyle(ChatFormatting.GRAY));
+        if (Math.abs(option.levelMult() - 1.0f) > 0.005f) {
+            tip.add(factorLine("Experience", option.levelMult(),
+                    "level " + sel.level() + " vs tier " + option.tier()));
+        }
+        if (Math.abs(option.biomeMult() - 1.0f) > 0.005f) {
+            tip.add(factorLine("Biome", option.biomeMult(), option.biomeMult() > 1.0f ? "plentiful here" : "scarce here"));
+        }
+        float known = option.baseAmount() * option.levelMult() * option.biomeMult();
+        float comfort = known > 0.0f ? option.yieldPerDay() / known : 1.0f;
+        if (Math.abs(comfort - 1.0f) > 0.005f) {
+            tip.add(factorLine("Village comfort", comfort, ""));
+        }
+    }
+
+    private static Component factorLine(String label, float factor, String note) {
+        String text = String.format(Locale.ROOT, "  %s x%.2f", label, factor) + (note.isEmpty() ? "" : " (" + note + ")");
+        return Component.literal(text).withStyle(factor >= 1.0f ? ChatFormatting.GREEN : ChatFormatting.RED);
     }
 
     private List<Component> needTooltip(NeedInfo need, VillagerInfo sel) {

@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.diplomacy;
 
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
@@ -371,7 +372,9 @@ public final class TravelManager {
             for (Trip.Member member : trip.members) {
                 ResourceLocation job = member.villager ? home.getJobAssignment(member.id) : null;
                 if (job != null) {
-                    next.setJobAssignment(member.id, job);
+                    if (!BuilderJobs.isBuilder(job)) {
+                        next.setJobAssignment(member.id, job);
+                    }
                     home.setJobAssignment(member.id, null);
                 }
             }

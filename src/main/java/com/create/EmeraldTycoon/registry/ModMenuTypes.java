@@ -7,6 +7,7 @@ import com.create.EmeraldTycoon.menu.ExportBlockMenu;
 import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.menu.ImportBlockMenu;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
+import com.create.EmeraldTycoon.menu.ProjectMenu;
 
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
@@ -42,6 +43,10 @@ public final class ModMenuTypes {
     public static final DeferredHolder<MenuType<?>, MenuType<DiplomacyMenu>> DIPLOMACY_MENU =
             MENU_TYPES.register("diplomacy_menu",
                     () -> IMenuTypeExtension.create(DiplomacyMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<ProjectMenu>> PROJECT_MENU =
+            MENU_TYPES.register("project_menu",
+                    () -> IMenuTypeExtension.create(ProjectMenu::new));
 
     private ModMenuTypes() {}
 

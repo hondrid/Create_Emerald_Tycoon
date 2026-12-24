@@ -2,6 +2,7 @@ package com.create.EmeraldTycoon.economy;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import net.minecraft.Util;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -109,8 +110,8 @@ public final class DailyVillageEconomy {
             if (random.nextDouble() < subsistence + (1.0 - subsistence) * satisfaction) {
                 ProfessionTables.Entry pick = plan.product();
                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(pick.item());
-                float scarcity = biome.forCategory(PriceCatalog.resolve(pick.item()).category());
-                double yield = pick.amount() * economy.getComfortMultiplier() / scarcity;
+                // The level they started the day at: a promotion earned today applies from tomorrow
+                double yield = ProductionYield.of(pick, levelBefore, biome, economy.getComfortMultiplier()).total();
                 int count = Math.min(randomRound(yield, random), Math.max(0, cap - economy.getItemStock(id)));
                 if (count > 0) {
                     economy.addItemStock(id, count);
@@ -129,7 +130,9 @@ public final class DailyVillageEconomy {
         }
 
         // 3. Crafting requests from players: villagers work on them on top of their normal job
-        CraftingRequests.processDay(level, economy, villagers, day);
+        CraftingRequests.processDay(level, economy, villagers.stream()
+                .filter(v -> !BuilderJobs.isBuilder(economy.getJobAssignment(v.getUUID())))
+                .toList(), day);
     }
 
     /** Up to four diary lines per working villager per day. {@code made} is null when nothing was produced. */
@@ -148,7 +151,8 @@ public final class DailyVillageEconomy {
         UUID village = economy.getVillageId();
         UUID who = villager.getUUID();
         if (plan.idle()) {
-            VillagerLog.add(village, who, day, "Rested for the day.");
+            VillagerLog.add(village, who, day, BuilderJobs.isBuilder(economy.getJobAssignment(who))
+                    ? "Spent the day on a village project." : "Rested for the day.");
         } else if (made != null) {
             VillagerLog.add(village, who, day, "Made " + made + (wage > 0L ? " and earned " + wage + "f." : "."));
         } else {

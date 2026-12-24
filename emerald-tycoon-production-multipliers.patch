@@ -1,0 +1,235 @@
+diff --git a/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+index d79f212..82ecbb1 100644
+--- a/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
++++ b/src/main/java/com/create/EmeraldTycoon/client/screen/JobsPanel.java
+@@ -180,7 +180,8 @@ final class JobsPanel {
+                         locked ? PanelText.MUTED : textColor, false);
+                 String detail = locked
+                         ? "Unlocks at level " + option.tier()
+-                        : String.format(Locale.ROOT, "Tier %d  %.1f/day  stock %d", option.tier(), option.yieldPerDay(), option.stock());
++                        : String.format(Locale.ROOT, "Tier %d  %.1f/day%s  stock %d",
++                                option.tier(), option.yieldPerDay(), levelBonusText(option), option.stock());
+                 g.drawString(font, PanelText.fit(font, detail, textW), tx, oy + 10,
+                         locked ? PanelText.WARN : PanelText.MUTED, false);
+                 g.drawString(font, PanelText.fit(font, inputsText(option), textW), tx, oy + 18,
+@@ -280,6 +281,9 @@ final class JobsPanel {
+             tip.add(Component.literal("Shift-click: apply to every " + PanelText.professionLabel(sel.professionId())
+                     + " in the village").withStyle(ChatFormatting.GRAY));
+         }
++        if (option != null && !locked) {
++            addYieldBreakdown(tip, option, sel);
++        }
+         if (option != null) {
+             tip.add(Component.literal(option.inputs().isEmpty() ? "Uses nothing extra to make" : "Uses each day it is made:")
+                     .withStyle(ChatFormatting.YELLOW));
+@@ -291,6 +295,37 @@ final class JobsPanel {
+         return tip;
+     }
+ 
++    /** " +50% lvl" once the villager has outgrown the product's tier, otherwise nothing. */
++    private static String levelBonusText(JobOption option) {
++        return option.levelMult() > 1.005f
++                ? String.format(Locale.ROOT, "  +%d%% lvl", Math.round((option.levelMult() - 1.0f) * 100.0f))
++                : "";
++    }
++
++    /** Where the day's output comes from: the recipe, the villager's experience, the biome and the village's comfort. */
++    private void addYieldBreakdown(List<Component> tip, JobOption option, VillagerInfo sel) {
++        tip.add(Component.literal(String.format(Locale.ROOT, "Makes %.2f a day:", option.yieldPerDay()))
++                .withStyle(ChatFormatting.YELLOW));
++        tip.add(Component.literal("  Recipe: " + formatAmount(option.baseAmount())).withStyle(ChatFormatting.GRAY));
++        if (Math.abs(option.levelMult() - 1.0f) > 0.005f) {
++            tip.add(factorLine("Experience", option.levelMult(),
++                    "level " + sel.level() + " vs tier " + option.tier()));
++        }
++        if (Math.abs(option.biomeMult() - 1.0f) > 0.005f) {
++            tip.add(factorLine("Biome", option.biomeMult(), option.biomeMult() > 1.0f ? "plentiful here" : "scarce here"));
++        }
++        float known = option.baseAmount() * option.levelMult() * option.biomeMult();
++        float comfort = known > 0.0f ? option.yieldPerDay() / known : 1.0f;
++        if (Math.abs(comfort - 1.0f) > 0.005f) {
++            tip.add(factorLine("Village comfort", comfort, ""));
++        }
++    }
++
++    private static Component factorLine(String label, float factor, String note) {
++        String text = String.format(Locale.ROOT, "  %s x%.2f", label, factor) + (note.isEmpty() ? "" : " (" + note + ")");
++        return Component.literal(text).withStyle(factor >= 1.0f ? ChatFormatting.GREEN : ChatFormatting.RED);
++    }
++
+     private List<Component> needTooltip(NeedInfo need, VillagerInfo sel) {
+         List<Component> tip = new ArrayList<>();
+         tip.add(Component.literal(need.job() ? "Used up on days " + sel.name() + " is working"
+diff --git a/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java b/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
+index 31979ea..de0932c 100644
+--- a/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
++++ b/src/main/java/com/create/EmeraldTycoon/config/EmeraldTycoonConfig.java
+@@ -80,6 +80,18 @@ public final class EmeraldTycoonConfig
+             .comment("Profession XP a fully supplied villager gains per day. 0 disables.")
+             .defineInRange("dailyVillagerXp", 2, 0, 100);
+ 
++    public static final ModConfigSpec.DoubleValue LEVEL_PRODUCTION_BONUS = BUILDER
++            .comment("Each level a villager has gained beyond a product's tier adds this much to that product's daily output,",
++                    "so earlier recipes keep getting better as they level up. 0.25 = +25% per level (a level 3 villager makes a tier 1 product at x1.5).",
++                    "What the product uses up does not change. 0 turns the bonus off.")
++            .defineInRange("levelProductionBonus", 0.25, 0.0, 2.0);
++
++    public static final ModConfigSpec.DoubleValue BIOME_PRODUCTION_STRENGTH = BUILDER
++            .comment("How strongly the biome changes how much a villager makes. Output is divided by the biome's scarcity for the product's",
++                    "category (biome_multipliers.json) raised to this power: 1.0 = full effect (scarcity 1.25 makes 20% less, 0.8 makes 25% more),",
++                    "0.5 = about half the effect, 0 = the biome is ignored. Prices and stock targets are not affected.")
++            .defineInRange("biomeProductionStrength", 1.0, 0.0, 2.0);
++
+     public static final ModConfigSpec.BooleanValue REQUESTS_ENABLED = BUILDER
+             .comment("Crafting requests: players pay a fee and a villager crafts an item from the village stock. False turns the feature off.")
+             .define("requestsEnabled", true);
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+index 98564f0..e203961 100644
+--- a/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
++++ b/src/main/java/com/create/EmeraldTycoon/economy/DailyVillageEconomy.java
+@@ -109,8 +109,8 @@ public final class DailyVillageEconomy {
+             if (random.nextDouble() < subsistence + (1.0 - subsistence) * satisfaction) {
+                 ProfessionTables.Entry pick = plan.product();
+                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(pick.item());
+-                float scarcity = biome.forCategory(PriceCatalog.resolve(pick.item()).category());
+-                double yield = pick.amount() * economy.getComfortMultiplier() / scarcity;
++                // The level they started the day at: a promotion earned today applies from tomorrow
++                double yield = ProductionYield.of(pick, levelBefore, biome, economy.getComfortMultiplier()).total();
+                 int count = Math.min(randomRound(yield, random), Math.max(0, cap - economy.getItemStock(id)));
+                 if (count > 0) {
+                     economy.addItemStock(id, count);
+diff --git a/src/main/java/com/create/EmeraldTycoon/economy/ProductionYield.java b/src/main/java/com/create/EmeraldTycoon/economy/ProductionYield.java
+new file mode 100644
+index 0000000..f22c474
+--- /dev/null
++++ b/src/main/java/com/create/EmeraldTycoon/economy/ProductionYield.java
+@@ -0,0 +1,45 @@
++package com.create.EmeraldTycoon.economy;
++
++import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
++import net.minecraft.world.item.Item;
++
++/**
++ * How much of a product a villager makes on a working day:
++ *
++ *   base amount (the job file)
++ *   x level bonus   : every level the villager has gained beyond the product's tier makes that product more efficient
++ *   x biome factor  : the biome's scarcity for the product's category, 1 / scarcity ^ biomeProductionStrength
++ *   x village comfort
++ *
++ * The daily simulation and the Jobs tab both use this, so what the screen shows is what the village makes.
++ * The inputs a product uses up do not scale, which is what makes the higher levels "more efficient".
++ */
++public final class ProductionYield {
++    private ProductionYield() {}
++
++    /** One day's output split into its parts so the screen can explain it. */
++    public record Breakdown(double base, double level, double biome, double comfort) {
++        public double total() {
++            return base * level * biome * comfort;
++        }
++    }
++
++    public static Breakdown of(ProfessionTables.Entry product, int villagerLevel,
++                               MarketCategory.BiomeMultipliers biome, double comfort) {
++        return new Breakdown(product.amount(), levelMultiplier(villagerLevel, product.tier()),
++                biomeMultiplier(biome, product.item()), comfort);
++    }
++
++    /** 1.0 for a product at or above the villager's level, then + levelProductionBonus for each level beyond its tier. */
++    public static double levelMultiplier(int villagerLevel, int productTier) {
++        int levelsBeyond = Math.max(0, villagerLevel - productTier);
++        return 1.0 + EmeraldTycoonConfig.LEVEL_PRODUCTION_BONUS.get() * levelsBeyond;
++    }
++
++    /** Above 1 where the item's category is plentiful (scarcity under 1), below 1 where it is scarce. */
++    public static double biomeMultiplier(MarketCategory.BiomeMultipliers biome, Item item) {
++        double scarcity = biome.forCategory(PriceCatalog.resolve(item).category());
++        double strength = EmeraldTycoonConfig.BIOME_PRODUCTION_STRENGTH.get();
++        return strength == 1.0 ? 1.0 / scarcity : Math.pow(scarcity, -strength);
++    }
++}
+diff --git a/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+index d3ec4b8..2f887f5 100644
+--- a/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
++++ b/src/main/java/com/create/EmeraldTycoon/network/JobsPayload.java
+@@ -4,7 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
+ import com.create.EmeraldTycoon.economy.BiomePriceManager;
+ import com.create.EmeraldTycoon.economy.JobPlanner;
+ import com.create.EmeraldTycoon.economy.MarketCategory;
+-import com.create.EmeraldTycoon.economy.PriceCatalog;
++import com.create.EmeraldTycoon.economy.ProductionYield;
+ import com.create.EmeraldTycoon.economy.ProfessionTables;
+ import com.create.EmeraldTycoon.economy.VillageEconomy;
+ import com.create.EmeraldTycoon.economy.VillagerRoster;
+@@ -42,10 +42,20 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+     public record ItemAmount(ResourceLocation item, float amount) {}
+ 
+     /**
+-     * yieldPerDay uses the same formula as the daily simulation (amount x comfort / biome scarcity).
++     * yieldPerDay is the daily simulation's own figure (ProductionYield): baseAmount x levelMult x biomeMult x the
++     * village's comfort. levelMult is 1 until the villager has gained levels beyond the product's tier.
+      * inputs is what one working day of this product uses up.
+      */
+-    public record JobOption(ResourceLocation item, int tier, float yieldPerDay, int stock, List<ItemAmount> inputs) {}
++    public record JobOption(
++            ResourceLocation item,
++            int tier,
++            float yieldPerDay,
++            float baseAmount,
++            float levelMult,
++            float biomeMult,
++            int stock,
++            List<ItemAmount> inputs
++    ) {}
+ 
+     /**
+      * One thing the villager uses up. job is false for the every-day needs (food) and true for what their job
+@@ -89,15 +99,16 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                     break;
+                 }
+                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(entry.item());
+-                float scarcity = biome.forCategory(PriceCatalog.resolve(entry.item()).category());
+-                float yield = (float) (entry.amount() * economy.getComfortMultiplier() / scarcity);
++                ProductionYield.Breakdown output =
++                        ProductionYield.of(entry, reached, biome, economy.getComfortMultiplier());
+                 List<ItemAmount> inputs = new ArrayList<>();
+                 for (ProfessionTables.Entry input : entry.inputs()) {
+                     if (inputs.size() < MAX_INPUTS) {
+                         inputs.add(new ItemAmount(BuiltInRegistries.ITEM.getKey(input.item()), (float) input.amount()));
+                     }
+                 }
+-                options.add(new JobOption(id, entry.tier(), yield, economy.getItemStock(id), inputs));
++                options.add(new JobOption(id, entry.tier(), (float) output.total(), (float) output.base(),
++                        (float) output.level(), (float) output.biome(), economy.getItemStock(id), inputs));
+                 if (entry.tier() <= reached && id.equals(assigned)) {
+                     active = id;
+                 }
+@@ -146,6 +157,9 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                 buf.writeResourceLocation(o.item());
+                 buf.writeVarInt(o.tier());
+                 buf.writeFloat(o.yieldPerDay());
++                buf.writeFloat(o.baseAmount());
++                buf.writeFloat(o.levelMult());
++                buf.writeFloat(o.biomeMult());
+                 buf.writeVarInt(o.stock());
+                 List<ItemAmount> inputs = o.inputs().size() > MAX_INPUTS ? o.inputs().subList(0, MAX_INPUTS) : o.inputs();
+                 buf.writeVarInt(inputs.size());
+@@ -179,13 +193,16 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
+                 ResourceLocation item = buf.readResourceLocation();
+                 int tier = buf.readVarInt();
+                 float yield = buf.readFloat();
++                float baseAmount = buf.readFloat();
++                float levelMult = buf.readFloat();
++                float biomeMult = buf.readFloat();
+                 int stock = buf.readVarInt();
+                 int inputCount = Math.min(MAX_INPUTS, Math.max(0, buf.readVarInt()));
+                 List<ItemAmount> inputs = new ArrayList<>(inputCount);
+                 for (int k = 0; k < inputCount; k++) {
+                     inputs.add(new ItemAmount(buf.readResourceLocation(), buf.readFloat()));
+                 }
+-                options.add(new JobOption(item, tier, yield, stock, inputs));
++                options.add(new JobOption(item, tier, yield, baseAmount, levelMult, biomeMult, stock, inputs));
+             }
+             float supply = buf.readFloat();
+             int needCount = Math.min(MAX_NEEDS, Math.max(0, buf.readVarInt()));

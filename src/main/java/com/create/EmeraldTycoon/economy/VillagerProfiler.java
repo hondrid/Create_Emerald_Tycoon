@@ -1,5 +1,6 @@
 package com.create.EmeraldTycoon.economy;
 
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
 import net.minecraft.core.BlockPos;
@@ -85,10 +86,12 @@ public final class VillagerProfiler {
                 villageComfort - 1.0f));
 
         // Supplies: how much of this villager's expected daily needs (food, plus their job when working) is covered
-        boolean resting = JobPlanner.IDLE.equals(economy.getJobAssignment(villager.getUUID()))
+        boolean resting = (JobPlanner.IDLE.equals(economy.getJobAssignment(villager.getUUID()))
+                || BuilderJobs.isBuilder(economy.getJobAssignment(villager.getUUID())))
                 && !ProfessionTables.producedBy(villager).isEmpty();
         if (resting) {
-            thoughts.add(new Thought("Resting instead of working", 0.0f));
+            thoughts.add(new Thought(BuilderJobs.isBuilder(economy.getJobAssignment(villager.getUUID()))
+                    ? "Is working on a village project" : "Resting instead of working", 0.0f));
         }
         double weight = 0.0;
         double met = 0.0;

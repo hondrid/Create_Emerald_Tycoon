@@ -1,10 +1,11 @@
 package com.create.EmeraldTycoon.network;
 
+import com.create.EmeraldTycoon.project.BuilderJobs;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.BiomePriceManager;
 import com.create.EmeraldTycoon.economy.JobPlanner;
 import com.create.EmeraldTycoon.economy.MarketCategory;
-import com.create.EmeraldTycoon.economy.PriceCatalog;
+import com.create.EmeraldTycoon.economy.ProductionYield;
 import com.create.EmeraldTycoon.economy.ProfessionTables;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
@@ -42,10 +43,20 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
     public record ItemAmount(ResourceLocation item, float amount) {}
 
     /**
-     * yieldPerDay uses the same formula as the daily simulation (amount x comfort / biome scarcity).
+     * yieldPerDay is the daily simulation's own figure (ProductionYield): baseAmount x levelMult x biomeMult x the
+     * village's comfort. levelMult is 1 until the villager has gained levels beyond the product's tier.
      * inputs is what one working day of this product uses up.
      */
-    public record JobOption(ResourceLocation item, int tier, float yieldPerDay, int stock, List<ItemAmount> inputs) {}
+    public record JobOption(
+            ResourceLocation item,
+            int tier,
+            float yieldPerDay,
+            float baseAmount,
+            float levelMult,
+            float biomeMult,
+            int stock,
+            List<ItemAmount> inputs
+    ) {}
 
     /**
      * One thing the villager uses up. job is false for the every-day needs (food) and true for what their job
@@ -82,22 +93,24 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
             }
             int reached = villager.getVillagerData().getLevel();
             ResourceLocation assigned = economy.getJobAssignment(villager.getUUID());
-            ResourceLocation active = JobPlanner.IDLE.equals(assigned) ? JobPlanner.IDLE : null;
+            ResourceLocation active = JobPlanner.IDLE.equals(assigned) || BuilderJobs.isBuilder(assigned)
+                    ? assigned : null;
             List<JobOption> options = new ArrayList<>();
             for (ProfessionTables.Entry entry : all) {
                 if (options.size() >= MAX_OPTIONS) {
                     break;
                 }
                 ResourceLocation id = BuiltInRegistries.ITEM.getKey(entry.item());
-                float scarcity = biome.forCategory(PriceCatalog.resolve(entry.item()).category());
-                float yield = (float) (entry.amount() * economy.getComfortMultiplier() / scarcity);
+                ProductionYield.Breakdown output =
+                        ProductionYield.of(entry, reached, biome, economy.getComfortMultiplier());
                 List<ItemAmount> inputs = new ArrayList<>();
                 for (ProfessionTables.Entry input : entry.inputs()) {
                     if (inputs.size() < MAX_INPUTS) {
                         inputs.add(new ItemAmount(BuiltInRegistries.ITEM.getKey(input.item()), (float) input.amount()));
                     }
                 }
-                options.add(new JobOption(id, entry.tier(), yield, economy.getItemStock(id), inputs));
+                options.add(new JobOption(id, entry.tier(), (float) output.total(), (float) output.base(),
+                        (float) output.level(), (float) output.biome(), economy.getItemStock(id), inputs));
                 if (entry.tier() <= reached && id.equals(assigned)) {
                     active = id;
                 }
@@ -146,6 +159,9 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
                 buf.writeResourceLocation(o.item());
                 buf.writeVarInt(o.tier());
                 buf.writeFloat(o.yieldPerDay());
+                buf.writeFloat(o.baseAmount());
+                buf.writeFloat(o.levelMult());
+                buf.writeFloat(o.biomeMult());
                 buf.writeVarInt(o.stock());
                 List<ItemAmount> inputs = o.inputs().size() > MAX_INPUTS ? o.inputs().subList(0, MAX_INPUTS) : o.inputs();
                 buf.writeVarInt(inputs.size());
@@ -179,13 +195,16 @@ public record JobsPayload(List<VillagerJobs> villagers) implements CustomPacketP
                 ResourceLocation item = buf.readResourceLocation();
                 int tier = buf.readVarInt();
                 float yield = buf.readFloat();
+                float baseAmount = buf.readFloat();
+                float levelMult = buf.readFloat();
+                float biomeMult = buf.readFloat();
                 int stock = buf.readVarInt();
                 int inputCount = Math.min(MAX_INPUTS, Math.max(0, buf.readVarInt()));
                 List<ItemAmount> inputs = new ArrayList<>(inputCount);
                 for (int k = 0; k < inputCount; k++) {
                     inputs.add(new ItemAmount(buf.readResourceLocation(), buf.readFloat()));
                 }
-                options.add(new JobOption(item, tier, yield, stock, inputs));
+                options.add(new JobOption(item, tier, yield, baseAmount, levelMult, biomeMult, stock, inputs));
             }
             float supply = buf.readFloat();
             int needCount = Math.min(MAX_NEEDS, Math.max(0, buf.readVarInt()));

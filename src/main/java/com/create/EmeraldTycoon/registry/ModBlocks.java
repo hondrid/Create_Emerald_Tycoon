@@ -7,6 +7,7 @@ import com.create.EmeraldTycoon.block.GeneralMarketBlock;
 import com.create.EmeraldTycoon.block.ImportBlock;
 import com.create.EmeraldTycoon.block.ManagementBlock;
 import com.create.EmeraldTycoon.block.MarkerBlock;
+import com.create.EmeraldTycoon.block.ProjectBlock;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -88,6 +89,15 @@ public final class ModBlocks {
                     .mapColor(MapColor.WOOD)
                     .instrument(NoteBlockInstrument.BASS)
                     .strength(2.0f, 6.0f)
+                    .sound(SoundType.WOOD))
+    );
+
+    public static final DeferredBlock<ProjectBlock> PROJECT_BLOCK = registerBlockWithItem(
+            "project_block",
+            props -> new ProjectBlock(props
+                    .mapColor(MapColor.WOOD)
+                    .instrument(NoteBlockInstrument.BASS)
+                    .strength(2.5f, 6.0f)
                     .sound(SoundType.WOOD))
     );
 
