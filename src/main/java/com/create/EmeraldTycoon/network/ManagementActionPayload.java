@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
+import com.create.EmeraldTycoon.menu.VillagerMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -15,7 +16,10 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import java.util.UUID;
 
-/** Client -> server: tab changes, refreshes and "send me this villager's chronicle". */
+/**
+ * Client -> server: tab changes, refreshes and "send me this villager's chronicle". Serves the Management block and
+ * the villager menu; the villager menu always sends its own villager's profile, so REQUEST_PROFILE is not used there.
+ */
 public record ManagementActionPayload(ActionType action, int tab, UUID subject) implements CustomPacketPayload {
 
     public enum ActionType {
@@ -50,9 +54,14 @@ public record ManagementActionPayload(ActionType action, int tab, UUID subject) 
 
     public static void handleServer(ManagementActionPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.containerMenu instanceof ManagementMenu menu)
-                    || !menu.stillValid(player)) {
+            if (!(context.player() instanceof ServerPlayer player)) {
+                return;
+            }
+            if (player.containerMenu instanceof VillagerMenu villagerMenu) {
+                handleVillagerMenu(payload, player, villagerMenu);
+                return;
+            }
+            if (!(player.containerMenu instanceof ManagementMenu menu) || !menu.stillValid(player)) {
                 return;
             }
             ServerLevel level = player.serverLevel();
@@ -71,5 +80,25 @@ public record ManagementActionPayload(ActionType action, int tab, UUID subject) 
                 case REQUEST_PROFILE -> menu.sendProfile(player, level, economy, payload.subject);
             }
         });
+    }
+
+    private static void handleVillagerMenu(ManagementActionPayload payload, ServerPlayer player, VillagerMenu menu) {
+        if (!menu.stillValid(player)) {
+            return;
+        }
+        ServerLevel level = player.serverLevel();
+        BlockPos market = menu.getMarketPos();
+        if (!level.isLoaded(market) || !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity marketBE)) {
+            return;
+        }
+        VillageEconomy economy = marketBE.syncAndGetEconomy(level);
+        switch (payload.action) {
+            case SELECT_TAB -> {
+                menu.setActiveTab(payload.tab);
+                menu.syncToPlayer(player, economy, level, "");
+            }
+            case REFRESH -> menu.syncToPlayer(player, economy, level, menu.getStatusMessage());
+            case REQUEST_PROFILE -> { }
+        }
     }
 }

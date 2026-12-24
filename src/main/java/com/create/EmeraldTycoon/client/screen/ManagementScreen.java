@@ -12,14 +12,13 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.Locale;
 
-/** Village Management screen: Chronicle, Trades, Jobs and Requests tabs over a shared village summary. */
+/** Village Management screen: Chronicle, Trades and Jobs tabs over a shared village summary. */
 public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
 
     private enum Tab {
         LOG(ManagementMenu.TAB_LOG, "Chronicle"),
         TRADES(ManagementMenu.TAB_TRADES, "Trades"),
-        JOBS(ManagementMenu.TAB_JOBS, "Jobs"),
-        REQUESTS(ManagementMenu.TAB_REQUESTS, "Requests");
+        JOBS(ManagementMenu.TAB_JOBS, "Jobs");
 
         final int index;
         final String label;
@@ -45,7 +44,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
     private VillagerLogPanel logPanel;
     private VillagerPanel tradesPanel;
     private JobsPanel jobsPanel;
-    private RequestsPanel requestsPanel;
     private int refreshTicks = 0;
 
     public ManagementScreen(ManagementMenu menu, Inventory inventory, Component title) {
@@ -64,7 +62,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
             logPanel = new VillagerLogPanel(this.font, this.menu);
             tradesPanel = new VillagerPanel(this.font, this.menu, this.playerInventory);
             jobsPanel = new JobsPanel(this.font, this.menu);
-            requestsPanel = new RequestsPanel(this.font, this.menu, this.playerInventory);
         }
         for (Tab tab : Tab.values()) {
             tabButtons[tab.ordinal()] = addRenderableWidget(
@@ -96,7 +93,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
     @Override
     protected void containerTick() {
         super.containerTick();
-        int interval = activeTab == Tab.TRADES ? 20 : activeTab == Tab.REQUESTS ? 40 : 60;
+        int interval = activeTab == Tab.TRADES ? 20 : 60;
         if (++refreshTicks >= interval) {
             refreshTicks = 0;
             PacketDistributor.sendToServer(new ManagementActionPayload(
@@ -104,8 +101,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
         }
         if (activeTab == Tab.LOG && logPanel != null) {
             logPanel.tick();
-        } else if (activeTab == Tab.REQUESTS && requestsPanel != null) {
-            requestsPanel.tick();
         }
     }
 
@@ -134,7 +129,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
             case LOG -> logPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
             case TRADES -> tradesPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
             case JOBS -> jobsPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
-            case REQUESTS -> requestsPanel.render(g, cx, cy, CONTENT_W, CONTENT_H, mouseX, mouseY);
         }
 
         String status = this.menu.getStatusMessage();
@@ -155,7 +149,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
         switch (activeTab) {
             case TRADES -> tradesPanel.renderTooltip(g, mouseX, mouseY);
             case JOBS -> jobsPanel.renderTooltip(g, mouseX, mouseY);
-            case REQUESTS -> requestsPanel.renderTooltip(g, mouseX, mouseY);
             default -> { }
         }
         renderTooltip(g, mouseX, mouseY);
@@ -167,7 +160,6 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
             case LOG -> logPanel.mouseClicked(mouseX, mouseY, button);
             case TRADES -> tradesPanel.mouseClicked(mouseX, mouseY, button);
             case JOBS -> jobsPanel.mouseClicked(mouseX, mouseY, button);
-            case REQUESTS -> requestsPanel.mouseClicked(mouseX, mouseY, button);
         };
         return handled || super.mouseClicked(mouseX, mouseY, button);
     }
@@ -178,25 +170,7 @@ public class ManagementScreen extends AbstractContainerScreen<ManagementMenu> {
             case LOG -> logPanel.mouseScrolled(mouseX, mouseY, scrollY);
             case TRADES -> tradesPanel.mouseScrolled(mouseX, mouseY, scrollY);
             case JOBS -> jobsPanel.mouseScrolled(mouseX, mouseY, scrollY);
-            case REQUESTS -> requestsPanel.mouseScrolled(mouseX, mouseY, scrollY);
         };
         return handled || super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
-    /** The Requests search box takes keystrokes while it has focus (so typing "e" doesn't close the screen). */
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (activeTab == Tab.REQUESTS && requestsPanel.keyPressed(keyCode, scanCode, modifiers)) {
-            return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
-    }
-
-    @Override
-    public boolean charTyped(char codePoint, int modifiers) {
-        if (activeTab == Tab.REQUESTS && requestsPanel.charTyped(codePoint, modifiers)) {
-            return true;
-        }
-        return super.charTyped(codePoint, modifiers);
     }
 }

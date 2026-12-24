@@ -430,7 +430,7 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
     @Override
     public void clicked(int slotId, int dragType, ClickType clickType, Player player) {
         if (slotId >= 0 && slotId < GRID_SLOT_COUNT) {
-            if (player.level().isClientSide) {
+            if (player.level().isClientSide || !isTradeClick(clickType)) {
                 return;
             }
             if (player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel) {
@@ -439,20 +439,20 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
             }
             return;
         }
-        if(slotId >= GRID_SLOT_COUNT && slotId < TOTAL_MARKET_SLOTS)
-        {
-        	if(player.level().isClientSide)
-        	{
-        		return;
-        	}
-        	if(player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel)
-        	{
-        		int qty = (clickType == ClickType.QUICK_MOVE) ? 8 : 1;
-        		sellItemMatchingBuyingSlot(serverLevel, serverPlayer, slotId, qty);
-        	}
+        if (slotId >= GRID_SLOT_COUNT && slotId < TOTAL_MARKET_SLOTS) {
+            if (player.level().isClientSide || !isTradeClick(clickType)) {
+                return;
+            }
+            if (player instanceof ServerPlayer serverPlayer && serverPlayer.level() instanceof ServerLevel serverLevel) {
+                int qty = (clickType == ClickType.QUICK_MOVE) ? 8 : 1;
+                sellItemMatchingBuyingSlot(serverLevel, serverPlayer, slotId - GRID_SLOT_COUNT, qty);
+            }
+            return;
         }
 
-        if (activeTab == TAB_MARKET && slotId >= TOTAL_MARKET_SLOTS && slotId < this.slots.size()) {
+        // Only clicks sell: Q, number keys and double-click keep their normal inventory meaning
+        if (activeTab == TAB_MARKET && isTradeClick(clickType)
+                && slotId >= TOTAL_MARKET_SLOTS && slotId < this.slots.size()) {
             if (player.level().isClientSide) {
                 return;
             }
@@ -472,6 +472,10 @@ public class GeneralMarketMenu extends AbstractContainerMenu {
         }
 
         super.clicked(slotId, dragType, clickType, player);
+    }
+
+    private static boolean isTradeClick(ClickType clickType) {
+        return clickType == ClickType.PICKUP || clickType == ClickType.QUICK_MOVE;
     }
 
     private void buyFromSellingSlot(ServerLevel level, ServerPlayer player, int viewportSlot, int requestedQty) {

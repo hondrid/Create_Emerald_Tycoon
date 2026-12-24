@@ -1,0 +1,20 @@
+{
+  "specials": [],
+  "wishes": [
+    {
+      "item": "minecraft:brick",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:clay_ball",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:quartz",
+      "amount": 8,
+      "tier": 2
+    }
+  ]
+}

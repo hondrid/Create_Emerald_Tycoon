@@ -9,7 +9,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = EmeraldTycoonMain.MODID)
 public final class ModNetworking {
     // Bump whenever a payload's wire format changes
-    private static final String PROTOCOL_VERSION = "14";
+    private static final String PROTOCOL_VERSION = "16";
 
     private ModNetworking() {}
 
@@ -155,12 +155,6 @@ public final class ModNetworking {
                 RequestsPayload.TYPE,
                 RequestsPayload.STREAM_CODEC,
                 RequestsPayload::handleClient
-        );
-
-        registrar.playToClient(
-                RequestQuotePayload.TYPE,
-                RequestQuotePayload.STREAM_CODEC,
-                RequestQuotePayload::handleClient
         );
     }
 }

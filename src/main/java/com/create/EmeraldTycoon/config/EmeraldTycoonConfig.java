@@ -93,30 +93,39 @@ public final class EmeraldTycoonConfig
             .defineInRange("biomeProductionStrength", 1.0, 0.0, 2.0);
 
     public static final ModConfigSpec.BooleanValue REQUESTS_ENABLED = BUILDER
-            .comment("Crafting requests: players pay a fee and a villager crafts an item from the village stock. False turns the feature off.")
+            .comment("Special orders: players pay a fee and a villager makes a special item (enchanted gear and the like) from the village stock.",
+                    "False turns special orders off. Villager wishes are separate (see wishChancePerDay).")
             .define("requestsEnabled", true);
 
-    public static final ModConfigSpec.BooleanValue REQUEST_VANILLA_BLOCKS = BUILDER
-            .comment("If true, every vanilla (minecraft:) block that can be crafted on a crafting grid can be requested.",
-                    "Set false to allow ONLY the items listed in config/emeraldtycoon/requests/whitelist.json.",
-                    "Extra items and banned items are set in whitelist.json and blacklist.json in that folder; the blacklist always wins.")
-            .define("requestVanillaBlocks", true);
-
     public static final ModConfigSpec.DoubleValue REQUEST_FEE_MULTIPLIER = BUILDER
-            .comment("Fee for a request = the item's base value x items made x this. 0 makes requests free (minimum 1 fragment per craft otherwise).")
+            .comment("Fee for a special order = the finished item's value (enchantments included) x this. 0 makes orders free (otherwise at least 1 fragment).")
             .defineInRange("requestFeeMultiplier", 0.25, 0.0, 100.0);
 
-    public static final ModConfigSpec.IntValue REQUEST_MAX_CRAFTS = BUILDER
-            .comment("Most crafts a player can put in one request.")
-            .defineInRange("requestMaxCrafts", 64, 1, 1024);
-
-    public static final ModConfigSpec.IntValue REQUEST_CRAFTS_PER_DAY = BUILDER
-            .comment("Crafts one villager completes per in-game day, on top of their normal job.")
-            .defineInRange("requestCraftsPerDay", 8, 1, 256);
-
     public static final ModConfigSpec.IntValue REQUEST_MAX_QUEUE = BUILDER
-            .comment("Most open requests a single villager can have at once.")
-            .defineInRange("requestMaxQueue", 5, 1, 64);
+            .comment("Most open special orders a single villager can have at once.")
+            .defineInRange("requestMaxQueue", 3, 1, 64);
+
+    public static final ModConfigSpec.DoubleValue WISH_CHANCE_PER_DAY = BUILDER
+            .comment("Chance each day that a villager with no open wish asks for an item their profession values. 0 turns wishes off.")
+            .defineInRange("wishChancePerDay", 0.15, 0.0, 1.0);
+
+    public static final ModConfigSpec.IntValue WISH_LIFETIME_DAYS = BUILDER
+            .comment("Days a villager keeps hoping for an item before they give up on it.")
+            .defineInRange("wishLifetimeDays", 7, 1, 60);
+
+    public static final ModConfigSpec.IntValue WISH_BONUS_DAYS = BUILDER
+            .comment("Days a villager stays delighted after a player gives them what they wished for.")
+            .defineInRange("wishBonusDays", 7, 1, 60);
+
+    public static final ModConfigSpec.DoubleValue WISH_COMFORT_BONUS = BUILDER
+            .comment("Comfort a delighted villager gains for as long as the bonus lasts (shown on their Chronicle page).",
+                    "It also raises the village's comfort by this amount shared across all villagers.")
+            .defineInRange("wishComfortBonus", 0.30, 0.0, 1.0);
+
+    public static final ModConfigSpec.BooleanValue VILLAGER_MENU_ENABLED = BUILDER
+            .comment("Right-clicking a villager of a village with a General Market opens the villager menu (comfort details",
+                    "and requests) instead of the vanilla trade screen. False restores vanilla trading everywhere.")
+            .define("villagerMenuEnabled", true);
 
     public static final ModConfigSpec.IntValue CARAVAN_BLOCKS_PER_DAY = BUILDER
             .comment("Distance a caravan or migration covers in one in-game day. Sets the travel time.")
@@ -171,6 +180,10 @@ public final class EmeraldTycoonConfig
     public static final ModConfigSpec.IntValue PROJECT_MAX_BLOCKS = BUILDER
             .comment("Largest schematic, in blocks, that a Project Block accepts.")
             .defineInRange("projectMaxBlocks", 20000, 16, 100000);
+
+    public static final ModConfigSpec.IntValue PROJECT_TICKS_PER_BLOCK = BUILDER
+            .comment("Ticks one builder on site takes to add a block (20 = 1 second). Two builders take half as long.")
+            .defineInRange("projectTicksPerBlock", 100, 10, 12000);
 
     //must be last
     public static final ModConfigSpec SPEC = BUILDER.build();

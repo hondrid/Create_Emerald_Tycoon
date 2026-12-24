@@ -1,0 +1,55 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:leather_chestplate",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:leather",
+          "amount": 8
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:leather_boots",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:feather_falling": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:leather",
+          "amount": 4
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 9
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:leather",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:rabbit_hide",
+      "amount": 8,
+      "tier": 1
+    }
+  ]
+}

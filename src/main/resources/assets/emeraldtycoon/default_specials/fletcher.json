@@ -1,0 +1,105 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:bow",
+      "enchantments": {
+        "minecraft:power": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:stick",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:string",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:crossbow",
+      "enchantments": {
+        "minecraft:quick_charge": 3,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:stick",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:iron_ingot",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:string",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:tripwire_hook",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 9
+        }
+      ]
+    },
+    {
+      "item": "minecraft:bow",
+      "enchantments": {
+        "minecraft:power": 5,
+        "minecraft:punch": 2,
+        "minecraft:flame": 1,
+        "minecraft:infinity": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:stick",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:string",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 15
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:arrow",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:feather",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:flint",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:string",
+      "amount": 8,
+      "tier": 1
+    }
+  ]
+}

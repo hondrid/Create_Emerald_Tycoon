@@ -13,7 +13,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -80,8 +79,7 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
         // 1. Validate existing bell link or search for a nearby bell
         if (linkedBellPos != null && level.isLoaded(linkedBellPos)) {
-            if (!level.getBlockState(linkedBellPos).is(BlockTags.BEDS)
-                    && !isBellBlock(level, linkedBellPos)) {
+            if (!isBellBlock(level, linkedBellPos)) {
                 linkedBellPos = null;
                 setChanged();
             }
@@ -92,13 +90,19 @@ public class GeneralMarketBlockEntity extends BlockEntity {
             if (foundBell != null) {
                 linkedBellPos = foundBell.immutable();
                 int currentDay = (int) (level.getDayTime() / 24000L);
-                VillageEconomy bound = saveData.getOrCreateForBell(linkedBellPos, currentDay);
-                this.villageId = bound.getVillageId();
                 setChanged();
+                VillageEconomy bound = saveData.getOrCreateForBell(linkedBellPos, currentDay);
+                if (bound == null) {
+                    return null; // unreadable: keep the link and try again later
+                }
+                this.villageId = bound.getVillageId();
             }
         } else {
             int currentDay = (int) (level.getDayTime() / 24000L);
             VillageEconomy bound = saveData.getOrCreateForBell(linkedBellPos, currentDay);
+            if (bound == null) {
+                return null;
+            }
             if (this.villageId == null || !this.villageId.equals(bound.getVillageId())) {
                 this.villageId = bound.getVillageId();
                 setChanged();
@@ -111,9 +115,9 @@ public class GeneralMarketBlockEntity extends BlockEntity {
 
         VillageEconomy economy = saveData.getEconomy(this.villageId);
         if (economy == null) {
-            economy = VillageEconomy.loadFromDatabase(this.villageId, (int) (level.getDayTime() / 24000L));
-        }
-        if (economy == null) {
+            if (saveData.isUnreadable(this.villageId)) {
+                return null; // a failed read is no reason to unlink
+            }
             this.villageId = null;
             this.linkedBellPos = null;
             setChanged();
@@ -215,7 +219,7 @@ public class GeneralMarketBlockEntity extends BlockEntity {
         VillageEconomy economy = saveData.getOrCreateForBell(immutableBell, currentDay);
 
         this.linkedBellPos = immutableBell;
-        this.villageId = economy.getVillageId();
+        this.villageId = economy != null ? economy.getVillageId() : null;
         EconomyDatabaseManager.syncVillageToDatabase(economy);
         setChanged();
         return immutableBell;

@@ -5,6 +5,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
+import com.create.EmeraldTycoon.economy.SpecialOrder;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.mojang.logging.LogUtils;
@@ -179,85 +180,85 @@ public final class EconomyDatabaseManager {
         }
     }
     
-    // ------------------------------------------------------------------ crafting requests
+    // ------------------------------------------------------------------ special orders
 
-    /** Returns false when the request could not be stored (nothing should be charged then). */
-    public static synchronized boolean insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest request) {
+    /** Returns false when the order could not be stored (nothing should be charged then). */
+    public static synchronized boolean insertSpecialOrder(SpecialOrder order) {
         EconomyDatabase db = instance;
         if (db == null) {
             return false;
         }
         try {
-            db.insertRequest(request);
+            db.insertSpecialOrder(order);
             return true;
         } catch (SQLException e) {
-            LOGGER.error("Failed saving crafting request {}", request.id(), e);
+            LOGGER.error("Failed saving special order {}", order.id(), e);
             return false;
         }
     }
 
     /** Oldest first. */
-    public static synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> getRequests(UUID villageId) {
+    public static synchronized List<SpecialOrder> getSpecialOrders(UUID villageId) {
         EconomyDatabase db = instance;
         if (db == null || villageId == null) {
             return List.of();
         }
         try {
-            return db.loadRequests(villageId);
+            return db.loadSpecialOrders(villageId);
         } catch (SQLException e) {
-            LOGGER.error("Failed reading crafting requests for village {}", villageId, e);
+            LOGGER.error("Failed reading special orders for village {}", villageId, e);
             return List.of();
         }
     }
 
     @Nullable
-    public static synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) {
+    public static synchronized SpecialOrder findSpecialOrder(UUID orderId) {
         EconomyDatabase db = instance;
-        if (db == null || requestId == null) {
+        if (db == null || orderId == null) {
             return null;
         }
         try {
-            return db.findRequest(requestId);
+            return db.findSpecialOrder(orderId);
         } catch (SQLException e) {
-            LOGGER.error("Failed reading crafting request {}", requestId, e);
+            LOGGER.error("Failed reading special order {}", orderId, e);
             return null;
         }
     }
 
-    public static synchronized int countRequestsForVillager(UUID villagerId) {
+    public static synchronized int countSpecialOrdersForVillager(UUID villagerId) {
         EconomyDatabase db = instance;
         if (db == null || villagerId == null) {
             return 0;
         }
         try {
-            return db.countRequestsForVillager(villagerId);
+            return db.countSpecialOrdersForVillager(villagerId);
         } catch (SQLException e) {
-            LOGGER.error("Failed counting crafting requests for villager {}", villagerId, e);
+            LOGGER.error("Failed counting special orders for villager {}", villagerId, e);
             return 0;
         }
     }
 
-    public static synchronized void setRequestDone(UUID requestId, int done) {
+    public static synchronized void setSpecialOrderDaysLeft(UUID orderId, int daysLeft) {
         EconomyDatabase db = instance;
         if (db == null) {
             return;
         }
         try {
-            db.setRequestDone(requestId, done);
+            db.setSpecialOrderDaysLeft(orderId, daysLeft);
         } catch (SQLException e) {
-            LOGGER.error("Failed updating crafting request {}", requestId, e);
+            LOGGER.error("Failed updating special order {}", orderId, e);
         }
     }
 
-    public static synchronized void deleteRequest(UUID requestId) {
+    public static synchronized void deleteSpecialOrder(UUID orderId) {
         EconomyDatabase db = instance;
         if (db == null) {
             return;
         }
         try {
-            db.deleteRequest(requestId);
+            db.deleteSpecialOrder(orderId);
         } catch (SQLException e) {
-            LOGGER.error("Failed deleting crafting request {}", requestId, e);
+            LOGGER.error("Failed deleting special order {}", orderId, e);
         }
     }
 

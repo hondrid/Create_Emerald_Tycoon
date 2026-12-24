@@ -2,10 +2,11 @@ package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.block.entity.GeneralMarketBlockEntity;
-import com.create.EmeraldTycoon.economy.CraftingRequests;
+import com.create.EmeraldTycoon.economy.SpecialOrders;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
-import com.create.EmeraldTycoon.menu.ManagementMenu;
+import com.create.EmeraldTycoon.economy.VillagerWishes;
+import com.create.EmeraldTycoon.menu.VillagerMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -14,42 +15,39 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.npc.Villager;
-import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import java.util.UUID;
 
 /**
- * Client -> server, from the Requests tab: place an order, cancel one, or ask what an order would cost.
- * Fields an action does not use carry placeholders.
+ * Client -> server, from the Requests tab of the villager menu: order a special item from a villager, cancel an order that has not
+ * started, or hand a villager the item they wished for. Fields an action does not use carry placeholders.
  */
 public record RequestActionPayload(
         ActionType action,
         UUID villagerId,
-        ResourceLocation item,
-        int crafts,
-        UUID requestId
+        String offerKey,
+        UUID orderId
 ) implements CustomPacketPayload {
 
     public enum ActionType {
-        SUBMIT,
+        ORDER,
         CANCEL,
-        QUOTE
+        GIVE
     }
 
     private static final UUID NONE = new UUID(0L, 0L);
-    private static final ResourceLocation NO_ITEM = ResourceLocation.withDefaultNamespace("air");
 
-    public static RequestActionPayload submit(UUID villagerId, ResourceLocation item, int crafts) {
-        return new RequestActionPayload(ActionType.SUBMIT, villagerId, item, crafts, NONE);
+    public static RequestActionPayload order(UUID villagerId, String offerKey) {
+        return new RequestActionPayload(ActionType.ORDER, villagerId, offerKey, NONE);
     }
 
-    public static RequestActionPayload cancel(UUID requestId) {
-        return new RequestActionPayload(ActionType.CANCEL, NONE, NO_ITEM, 1, requestId);
+    public static RequestActionPayload cancel(UUID orderId) {
+        return new RequestActionPayload(ActionType.CANCEL, NONE, "", orderId);
     }
 
-    public static RequestActionPayload quote(ResourceLocation item, int crafts) {
-        return new RequestActionPayload(ActionType.QUOTE, NONE, item, crafts, NONE);
+    public static RequestActionPayload give(UUID villagerId) {
+        return new RequestActionPayload(ActionType.GIVE, villagerId, "", NONE);
     }
 
     public static final Type<RequestActionPayload> TYPE =
@@ -61,14 +59,12 @@ public record RequestActionPayload(
     private static void write(FriendlyByteBuf buf, RequestActionPayload p) {
         buf.writeEnum(p.action);
         buf.writeUUID(p.villagerId);
-        buf.writeResourceLocation(p.item);
-        buf.writeVarInt(p.crafts);
-        buf.writeUUID(p.requestId);
+        buf.writeUtf(p.offerKey, 512);
+        buf.writeUUID(p.orderId);
     }
 
     private static RequestActionPayload read(FriendlyByteBuf buf) {
-        return new RequestActionPayload(buf.readEnum(ActionType.class), buf.readUUID(),
-                buf.readResourceLocation(), buf.readVarInt(), buf.readUUID());
+        return new RequestActionPayload(buf.readEnum(ActionType.class), buf.readUUID(), buf.readUtf(512), buf.readUUID());
     }
 
     @Override
@@ -79,7 +75,7 @@ public record RequestActionPayload(
     public static void handleServer(RequestActionPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.containerMenu instanceof ManagementMenu menu)
+                    || !(player.containerMenu instanceof VillagerMenu menu)
                     || !menu.stillValid(player)) {
                 return;
             }
@@ -88,27 +84,25 @@ public record RequestActionPayload(
             if (!level.isLoaded(market) || !(level.getBlockEntity(market) instanceof GeneralMarketBlockEntity marketBE)) {
                 return;
             }
-
-            if (payload.action == ActionType.QUOTE) {
-                CraftingRequests.Quote quote = CraftingRequests.quote(level, payload.item, payload.crafts);
-                PacketDistributor.sendToPlayer(player, new RequestQuotePayload(
-                        payload.item, payload.crafts, quote.fee(), quote.resultCount(), quote.problem()));
-                return;
-            }
-
             VillageEconomy economy = marketBE.syncAndGetEconomy(level);
             if (economy == null) {
                 menu.syncToPlayer(player, null, level, "No linked village.");
                 return;
             }
+
             String status;
-            if (payload.action == ActionType.SUBMIT) {
-                Villager villager = VillagerRoster.find(level, market, payload.villagerId);
-                status = villager == null
-                        ? "That villager isn't nearby any more."
-                        : CraftingRequests.place(level, player, economy, villager, payload.item, payload.crafts);
+            if (payload.action == ActionType.CANCEL) {
+                status = SpecialOrders.cancel(level, player, economy, payload.orderId);
             } else {
-                status = CraftingRequests.cancel(level, player, economy, payload.requestId);
+                // The villager is whoever the menu is open for, whatever the packet says
+                Villager villager = VillagerRoster.find(level, market, menu.getVillagerId());
+                if (villager == null) {
+                    status = "That villager isn't nearby any more.";
+                } else if (payload.action == ActionType.ORDER) {
+                    status = SpecialOrders.place(level, player, economy, villager, payload.offerKey);
+                } else {
+                    status = VillagerWishes.give(level, player, economy, villager);
+                }
             }
             menu.syncToPlayer(player, economy, level, status);
         });

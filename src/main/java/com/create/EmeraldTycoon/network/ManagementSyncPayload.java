@@ -2,7 +2,7 @@ package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
-import com.create.EmeraldTycoon.menu.ManagementMenu;
+import com.create.EmeraldTycoon.menu.VillageDataHolder;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -11,7 +11,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import javax.annotation.Nullable;
 
-/** Server -> client: the village summary line shown above every Management tab. */
+/** Server -> client: the village summary line shown above every Management tab and in the villager menu. */
 public record ManagementSyncPayload(
         boolean linked,
         String villageName,
@@ -72,7 +72,7 @@ public record ManagementSyncPayload(
 
     public static void handleClient(ManagementSyncPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
+            if (context.player() != null && context.player().containerMenu instanceof VillageDataHolder menu) {
                 menu.applyClientSync(payload);
             }
         });

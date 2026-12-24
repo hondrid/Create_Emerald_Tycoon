@@ -1,6 +1,7 @@
 package com.create.EmeraldTycoon.economy.db;
 
 import com.create.EmeraldTycoon.economy.ItemData;
+import com.create.EmeraldTycoon.economy.SpecialOrder;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -266,24 +267,25 @@ public final class EconomyDatabase implements AutoCloseable {
             """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_villager_jobs_village ON villager_jobs(village_id);");
 
-            // Player crafting requests. Oldest first is rowid order.
+            // Special orders from players. Oldest first is rowid order. (The old villager_requests table of
+            // crafting orders is no longer used; its rows are simply left in the file.)
             st.execute("""
-                CREATE TABLE IF NOT EXISTS villager_requests (
+                CREATE TABLE IF NOT EXISTS villager_special_orders (
                     id             TEXT PRIMARY KEY,
                     village_id     TEXT NOT NULL,
                     villager_uuid  TEXT NOT NULL,
                     owner_uuid     TEXT NOT NULL,
                     owner_name     TEXT NOT NULL,
-                    result_item    TEXT NOT NULL,
-                    result_count   INTEGER NOT NULL,
-                    crafts_total   INTEGER NOT NULL,
-                    crafts_done    INTEGER NOT NULL DEFAULT 0,
+                    result_data    TEXT NOT NULL,
+                    inputs         TEXT NOT NULL,
+                    days_total     INTEGER NOT NULL,
+                    days_left      INTEGER NOT NULL DEFAULT -1,
                     fee_paid       INTEGER NOT NULL DEFAULT 0,
                     created_day    INTEGER NOT NULL DEFAULT 0
                 );
             """);
-            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_village ON villager_requests(village_id);");
-            st.execute("CREATE INDEX IF NOT EXISTS idx_villager_requests_villager ON villager_requests(villager_uuid);");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_special_orders_village ON villager_special_orders(village_id);");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_special_orders_villager ON villager_special_orders(villager_uuid);");
         }
 
         migrateVillageStateColumnsIfNeeded();
@@ -372,9 +374,9 @@ public final class EconomyDatabase implements AutoCloseable {
                 psJobs.setString(1, villageId.toString());
                 psJobs.executeUpdate();
             }
-            try (PreparedStatement psRequests = conn.prepareStatement("DELETE FROM villager_requests WHERE village_id = ?;")) {
-                psRequests.setString(1, villageId.toString());
-                psRequests.executeUpdate();
+            try (PreparedStatement psOrders = conn.prepareStatement("DELETE FROM villager_special_orders WHERE village_id = ?;")) {
+                psOrders.setString(1, villageId.toString());
+                psOrders.executeUpdate();
             }
             int removed;
             try (PreparedStatement psState = conn.prepareStatement(deleteStateSql)) {
@@ -713,43 +715,40 @@ public final class EconomyDatabase implements AutoCloseable {
         }
     }
 
-    // ------------------------------------------------------------------ crafting requests
+    // ------------------------------------------------------------------ special orders
 
-    public synchronized void insertRequest(com.create.EmeraldTycoon.economy.CraftingRequest r) throws SQLException {
+    public synchronized void insertSpecialOrder(SpecialOrder o) throws SQLException {
         String sql = """
-                INSERT INTO villager_requests
-                    (id, village_id, villager_uuid, owner_uuid, owner_name, result_item, result_count,
-                     crafts_total, crafts_done, fee_paid, created_day)
+                INSERT INTO villager_special_orders
+                    (id, village_id, villager_uuid, owner_uuid, owner_name, result_data, inputs,
+                     days_total, days_left, fee_paid, created_day)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, r.id().toString());
-            ps.setString(2, r.villageId().toString());
-            ps.setString(3, r.villagerId().toString());
-            ps.setString(4, r.ownerId().toString());
-            ps.setString(5, r.ownerName());
-            ps.setString(6, r.item().toString());
-            ps.setInt(7, r.resultCount());
-            ps.setInt(8, r.total());
-            ps.setInt(9, r.done());
-            ps.setLong(10, r.feePaid());
-            ps.setInt(11, r.createdDay());
+            ps.setString(1, o.id().toString());
+            ps.setString(2, o.villageId().toString());
+            ps.setString(3, o.villagerId().toString());
+            ps.setString(4, o.ownerId().toString());
+            ps.setString(5, o.ownerName());
+            ps.setString(6, o.resultData());
+            ps.setString(7, o.inputs());
+            ps.setInt(8, o.daysTotal());
+            ps.setInt(9, o.daysLeft());
+            ps.setLong(10, o.feePaid());
+            ps.setInt(11, o.createdDay());
             ps.executeUpdate();
         }
     }
 
     /** Oldest first. */
-    public synchronized List<com.create.EmeraldTycoon.economy.CraftingRequest> loadRequests(UUID villageId) throws SQLException {
-        List<com.create.EmeraldTycoon.economy.CraftingRequest> out = new ArrayList<>();
-        String sql = "SELECT * FROM villager_requests WHERE village_id = ? ORDER BY rowid ASC;";
+    public synchronized List<SpecialOrder> loadSpecialOrders(UUID villageId) throws SQLException {
+        List<SpecialOrder> out = new ArrayList<>();
+        String sql = "SELECT * FROM villager_special_orders WHERE village_id = ? ORDER BY rowid ASC;";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, villageId.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    com.create.EmeraldTycoon.economy.CraftingRequest request = readRequest(rs);
-                    if (request != null) {
-                        out.add(request);
-                    }
+                    out.add(readSpecialOrder(rs));
                 }
             }
         }
@@ -757,18 +756,18 @@ public final class EconomyDatabase implements AutoCloseable {
     }
 
     @Nullable
-    public synchronized com.create.EmeraldTycoon.economy.CraftingRequest findRequest(UUID requestId) throws SQLException {
-        String sql = "SELECT * FROM villager_requests WHERE id = ?;";
+    public synchronized SpecialOrder findSpecialOrder(UUID orderId) throws SQLException {
+        String sql = "SELECT * FROM villager_special_orders WHERE id = ?;";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, requestId.toString());
+            ps.setString(1, orderId.toString());
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? readRequest(rs) : null;
+                return rs.next() ? readSpecialOrder(rs) : null;
             }
         }
     }
 
-    public synchronized int countRequestsForVillager(UUID villagerId) throws SQLException {
-        String sql = "SELECT COUNT(*) FROM villager_requests WHERE villager_uuid = ?;";
+    public synchronized int countSpecialOrdersForVillager(UUID villagerId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM villager_special_orders WHERE villager_uuid = ?;";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, villagerId.toString());
             try (ResultSet rs = ps.executeQuery()) {
@@ -777,37 +776,32 @@ public final class EconomyDatabase implements AutoCloseable {
         }
     }
 
-    public synchronized void setRequestDone(UUID requestId, int done) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement("UPDATE villager_requests SET crafts_done = ? WHERE id = ?;")) {
-            ps.setInt(1, done);
-            ps.setString(2, requestId.toString());
+    public synchronized void setSpecialOrderDaysLeft(UUID orderId, int daysLeft) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE villager_special_orders SET days_left = ? WHERE id = ?;")) {
+            ps.setInt(1, daysLeft);
+            ps.setString(2, orderId.toString());
             ps.executeUpdate();
         }
     }
 
-    public synchronized void deleteRequest(UUID requestId) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_requests WHERE id = ?;")) {
-            ps.setString(1, requestId.toString());
+    public synchronized void deleteSpecialOrder(UUID orderId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM villager_special_orders WHERE id = ?;")) {
+            ps.setString(1, orderId.toString());
             ps.executeUpdate();
         }
     }
 
-    @Nullable
-    private static com.create.EmeraldTycoon.economy.CraftingRequest readRequest(ResultSet rs) throws SQLException {
-        ResourceLocation item = ResourceLocation.tryParse(rs.getString("result_item"));
-        if (item == null) {
-            return null;
-        }
-        return new com.create.EmeraldTycoon.economy.CraftingRequest(
+    private static SpecialOrder readSpecialOrder(ResultSet rs) throws SQLException {
+        return new SpecialOrder(
                 UUID.fromString(rs.getString("id")),
                 UUID.fromString(rs.getString("village_id")),
                 UUID.fromString(rs.getString("villager_uuid")),
                 UUID.fromString(rs.getString("owner_uuid")),
                 rs.getString("owner_name"),
-                item,
-                rs.getInt("result_count"),
-                rs.getInt("crafts_total"),
-                rs.getInt("crafts_done"),
+                rs.getString("result_data"),
+                rs.getString("inputs"),
+                rs.getInt("days_total"),
+                rs.getInt("days_left"),
                 rs.getLong("fee_paid"),
                 rs.getInt("created_day"));
     }

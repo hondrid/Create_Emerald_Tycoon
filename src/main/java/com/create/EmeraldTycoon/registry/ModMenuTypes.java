@@ -8,6 +8,7 @@ import com.create.EmeraldTycoon.menu.GeneralMarketMenu;
 import com.create.EmeraldTycoon.menu.ImportBlockMenu;
 import com.create.EmeraldTycoon.menu.ManagementMenu;
 import com.create.EmeraldTycoon.menu.ProjectMenu;
+import com.create.EmeraldTycoon.menu.VillagerMenu;
 
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
@@ -47,6 +48,10 @@ public final class ModMenuTypes {
     public static final DeferredHolder<MenuType<?>, MenuType<ProjectMenu>> PROJECT_MENU =
             MENU_TYPES.register("project_menu",
                     () -> IMenuTypeExtension.create(ProjectMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<VillagerMenu>> VILLAGER_MENU =
+            MENU_TYPES.register("villager_menu",
+                    () -> IMenuTypeExtension.create(VillagerMenu::new));
 
     private ModMenuTypes() {}
 

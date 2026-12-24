@@ -93,7 +93,7 @@ public final class EconomyEventHandler {
             }
         }
 
-        if (event.getEntity() instanceof ServerPlayer player) {
+        if (economy != null && event.getEntity() instanceof ServerPlayer player) {
             player.displayClientMessage(
                     Component.literal((hadPendingRebind ? "Rebound village bell" : "Registered village bell")
                             + " for economy " + economy.getVillageId().toString().substring(0, 8))

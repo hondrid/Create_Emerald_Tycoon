@@ -1,0 +1,70 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:fishing_rod",
+      "enchantments": {
+        "minecraft:luck_of_the_sea": 3,
+        "minecraft:lure": 3,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:stick",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:string",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 9
+        }
+      ]
+    },
+    {
+      "item": "minecraft:fishing_rod",
+      "enchantments": {
+        "minecraft:luck_of_the_sea": 3,
+        "minecraft:lure": 3,
+        "minecraft:unbreaking": 3,
+        "minecraft:mending": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:stick",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:string",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 15
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:cod",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:salmon",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:string",
+      "amount": 8,
+      "tier": 1
+    }
+  ]
+}

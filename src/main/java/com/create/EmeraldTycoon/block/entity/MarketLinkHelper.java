@@ -36,6 +36,23 @@ public final class MarketLinkHelper {
         return bestPos;
     }
 
+    /** The closest loaded General Market whose census radius covers the villager, or null when they belong to none. */
+    @Nullable
+    public static BlockPos findMarketForVillager(ServerLevel level, BlockPos villagerPos) {
+        double radius = EmeraldTycoonConfig.CENSUS_RADIUS.get();
+        double bestDistSq = radius * radius;
+        BlockPos best = null;
+        for (BlockPos candidate : VillageEconomySaveData.get(level).getMarketPositions()) {
+            double distSq = candidate.distSqr(villagerPos);
+            if (distSq <= bestDistSq && level.isLoaded(candidate)
+                    && level.getBlockEntity(candidate) instanceof GeneralMarketBlockEntity) {
+                bestDistSq = distSq;
+                best = candidate.immutable();
+            }
+        }
+        return best;
+    }
+
     @Nullable
     public static GeneralMarketBlockEntity resolveMarket(ServerLevel level, @Nullable BlockPos cachedPos, BlockPos origin) {
         if (cachedPos != null && level.isLoaded(cachedPos)) {

@@ -4,6 +4,7 @@ import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillageEconomySaveData;
 import com.create.EmeraldTycoon.economy.VillagerRoster;
+import com.create.EmeraldTycoon.project.BuildSite;
 import com.create.EmeraldTycoon.project.BuilderJobs;
 import com.create.EmeraldTycoon.project.Project;
 import com.create.EmeraldTycoon.project.SchematicReader;
@@ -16,10 +17,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Mth;
 import net.minecraft.world.Containers;
-import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -34,6 +32,10 @@ import java.util.UUID;
 
 public class ProjectBlockEntity extends BlockEntity {
     public static final int MAX_PROJECTS = 9;
+    public static final int MAX_BUILDERS = 10;
+    private static final int THINK_TICKS = 10;
+    /** If nobody can reach the site for this long, work goes on anyway. */
+    private static final int ARRIVAL_PATIENCE = 600;
 
     /** The market this block is linked to and its village, up to date. */
     public record Link(BlockPos market, VillageEconomy economy) {}
@@ -44,7 +46,11 @@ public class ProjectBlockEntity extends BlockEntity {
     private BlockPos marketPos;
     private int budgetDay = -1;
     private int blocksLeft = 0;
+    private boolean workToday = false;
     private int delay = 0;
+    private int progress = 0;
+    private int waited = 0;
+    private final BuildSite site = new BuildSite();
 
     public ProjectBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.PROJECT_BLOCK.get(), pos, state);
@@ -79,39 +85,71 @@ public class ProjectBlockEntity extends BlockEntity {
         if (!(level instanceof ServerLevel serverLevel) || --be.delay > 0) {
             return;
         }
-        be.delay = 20;
+        be.delay = THINK_TICKS;
         be.work(serverLevel);
     }
 
     private void work(ServerLevel level) {
         Link link = link(level);
         if (link == null) {
+            site.release(level);
             return;
         }
-        List<Villager> crew = crew(level, link);
+        List<Villager> crew = crew(level, link).stream().limit(MAX_BUILDERS).toList();
         grantBudget(link.economy(), crew.size());
 
-        if (blocksLeft <= 0 || crew.isEmpty() || !level.isDay() || link.economy().getMoodState().areExportsBlocked()) {
+        boolean working = workToday && !crew.isEmpty() && level.isDay()
+                && !link.economy().getMoodState().areExportsBlocked();
+        Project project = null;
+        BlockPos next = null;
+        if (working) {
+            // The highest project that can go on; ones short of materials or blocked are passed over
+            for (Project candidate : projects) {
+                if (candidate.complete()) continue;
+                Project.Step step = candidate.placeNext(level, link.economy(), true);
+                if (step.outcome() == Project.Outcome.PLACED) {
+                    project = candidate;
+                    next = step.pos();
+                    break;
+                }
+            }
+        }
+        if (project == null) {
+            site.release(level);
+            progress = 0;
+            waited = 0;
             return;
         }
-        for (Project project : projects) {
-            if (project.complete()) continue;
-            Project.Step step = project.placeNext(level, link.economy());
-            if (step.outcome() == Project.Outcome.PLACED) {
-                blocksLeft--;
-                link.economy().syncToDatabase();
-                VillageEconomySaveData.get(level).markEconomyDirty();
-                show(level, crew.get(level.random.nextInt(crew.size())), step);
-                // Spread what is left over the rest of the working day
-                int remaining = (int) (12000L - level.getDayTime() % 24000L);
-                delay = Mth.clamp(remaining / Math.max(1, blocksLeft), 10, 200);
-                setChanged();
-                return;
-            }
-            if (step.outcome() == Project.Outcome.COMPLETE) {
-                setChanged();
-            }
-            // Out of materials or nowhere to build: the builders move down the queue
+
+        // The crew stays on site all day, even once today's blocks are in
+        int atWork = site.gather(level, crew, project, next);
+        if (blocksLeft <= 0) return;
+
+        if (atWork == 0) {
+            waited = Math.min(ARRIVAL_PATIENCE, waited + THINK_TICKS);
+            if (waited < ARRIVAL_PATIENCE) return;
+            atWork = 1;
+        } else {
+            waited = 0;
+        }
+
+        // Every builder on site adds the same amount of work, so more of them build faster
+        int perBlock = EmeraldTycoonConfig.PROJECT_TICKS_PER_BLOCK.get();
+        progress += THINK_TICKS * atWork;
+        boolean placed = false;
+        while (progress >= perBlock && blocksLeft > 0) {
+            Project.Step step = project.placeNext(level, link.economy(), false);
+            if (step.outcome() != Project.Outcome.PLACED) break;
+            progress -= perBlock;
+            blocksLeft--;
+            placed = true;
+            show(level, step);
+        }
+        progress = Math.min(progress, perBlock);
+        if (placed) {
+            link.economy().syncToDatabase();
+            VillageEconomySaveData.get(level).markEconomyDirty();
+            setChanged();
         }
     }
 
@@ -125,18 +163,17 @@ public class ProjectBlockEntity extends BlockEntity {
             int days = Math.min(day - budgetDay, EmeraldTycoonConfig.MAX_CATCHUP_DAYS.get());
             blocksLeft = Math.round(days * builders * EmeraldTycoonConfig.PROJECT_BLOCKS_PER_BUILDER.get()
                     * economy.getComfortMultiplier());
+            workToday = blocksLeft > 0;
             budgetDay = day;
             setChanged();
         }
     }
 
-    /** Cosmetic only: a builder heads over and the block goes in with a sound and a puff. */
-    private void show(ServerLevel level, Villager builder, Project.Step step) {
+    private void show(ServerLevel level, Project.Step step) {
         BlockPos pos = step.pos();
         BlockState placed = step.state();
         if (pos == null || placed == null) return;
-        builder.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(pos, 0.5f, 2));
-        SoundType sound = placed.getSoundType(level, pos, builder);
+        SoundType sound = placed.getSoundType(level, pos, null);
         level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS,
                 (sound.getVolume() + 1.0f) / 2.0f, sound.getPitch() * 0.8f);
         level.sendParticles(ParticleTypes.HAPPY_VILLAGER,
@@ -202,6 +239,7 @@ public class ProjectBlockEntity extends BlockEntity {
                     project.schematic().copy());
         }
         projects.clear();
+        site.release(level);
         Link link = link(level);
         if (link != null) {
             crew(level, link).forEach(v -> link.economy().setJobAssignment(v.getUUID(), null));
@@ -216,6 +254,7 @@ public class ProjectBlockEntity extends BlockEntity {
         tag.put("Projects", list);
         tag.putInt("BudgetDay", budgetDay);
         tag.putInt("BlocksLeft", blocksLeft);
+        tag.putBoolean("WorkToday", workToday);
     }
 
     @Override
@@ -228,5 +267,6 @@ public class ProjectBlockEntity extends BlockEntity {
         }
         budgetDay = tag.contains("BudgetDay") ? tag.getInt("BudgetDay") : -1;
         blocksLeft = tag.getInt("BlocksLeft");
+        workToday = tag.getBoolean("WorkToday");
     }
 }

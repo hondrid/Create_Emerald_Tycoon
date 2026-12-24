@@ -115,7 +115,12 @@ public final class TravelManager {
                     trip.stage = Trip.Stage.FINISH_HOME;
                     enter(level, data, trip);
                 }
-                data.remove(trip.id);
+                // Goods stay on the trip until the home village can be read and takes them
+                if (!holdsUndelivered(trip)) {
+                    data.remove(trip.id);
+                } else if (tick % STAGE_CHECK_INTERVAL == 0) {
+                    unload(level, data, trip);
+                }
             }
         }
     }
@@ -340,6 +345,9 @@ public final class TravelManager {
     private static void unload(ServerLevel level, TripSavedData data, Trip trip) {
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         VillageEconomy home = saveData.getOrCreateEconomy(trip.originVillage, today(level));
+        if (home == null) {
+            return; // unreadable: retried from the server tick
+        }
         int items = 0;
         for (List<Trip.Goods> list : List.of(trip.cargo, trip.bought)) {
             for (Trip.Goods goods : list) {
@@ -362,6 +370,11 @@ public final class TravelManager {
         } else {
             report(level, data, trip, "Migration abandoned: nobody was left to make it.", ChatFormatting.YELLOW);
         }
+    }
+
+    private static boolean holdsUndelivered(Trip trip) {
+        return trip.stage == Trip.Stage.FINISH_HOME
+                && (!trip.cargo.isEmpty() || !trip.bought.isEmpty() || trip.purse > 0L);
     }
 
     private static void settle(ServerLevel level, TripSavedData data, Trip trip) {

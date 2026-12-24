@@ -1,0 +1,25 @@
+{
+  "specials": [],
+  "wishes": [
+    {
+      "item": "minecraft:beef",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:porkchop",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:mutton",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:coal",
+      "amount": 8,
+      "tier": 1
+    }
+  ]
+}

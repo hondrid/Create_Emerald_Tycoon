@@ -9,6 +9,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -87,6 +88,9 @@ public class VillageEconomy {
     private Map<ResourceLocation, Integer> needTargets = Map.of();
     private long needsTick = -1L;
     private long censusTick = -1L;
+    // Last count of grown villagers by profession, so trading blocks don't rescan every second
+    private Map<VillagerProfession, Integer> census = Map.of();
+    private long censusScanTick = -1L;
 
     public VillageEconomy(UUID villageId, int currentDay) {
         this.villageId = villageId;
@@ -115,33 +119,33 @@ public class VillageEconomy {
         this.bedCount = Math.max(0, bedCount);
     }
 
+    /**
+     * Returns {@code null} only when no village with this id has been saved. A read that fails throws, so a
+     * saved village is never mistaken for a new one and overwritten with an empty bank and stock.
+     */
     @Nullable
-    public static VillageEconomy loadFromDatabase(UUID villageId, int fallbackDay) {
+    public static VillageEconomy loadFromDatabase(UUID villageId, int fallbackDay) throws SQLException {
         EconomyDatabase db = EconomyDatabaseManager.get();
         if (db == null) {
+            throw new SQLException("The economy database is not open");
+        }
+        EconomyDatabase.VillageStateRow state = db.getVillageState(villageId);
+        if (state == null) {
             return null;
         }
-        try {
-            EconomyDatabase.VillageStateRow state = db.getVillageState(villageId);
-            if (state == null) {
-                return null;
-            }
-            VillageEconomy economy = new VillageEconomy(
-                    villageId,
-                    state.emeraldFragments(),
-                    state.comfortMultiplier(),
-                    MoodState.fromName(state.moodState()),
-                    state.lastUpdatedDay() > 0 ? state.lastUpdatedDay() : fallbackDay,
-                    state.villagerCount(),
-                    state.bedCount()
-            );
-            economy.itemStock.putAll(db.loadItems(villageId));
-            db.loadVariants(villageId, economy);
-            economy.jobAssignments.putAll(db.loadJobAssignments(villageId));
-            return economy;
-        } catch (Exception ignored) {
-            return null;
-        }
+        VillageEconomy economy = new VillageEconomy(
+                villageId,
+                state.emeraldFragments(),
+                state.comfortMultiplier(),
+                MoodState.fromName(state.moodState()),
+                state.lastUpdatedDay() > 0 ? state.lastUpdatedDay() : fallbackDay,
+                state.villagerCount(),
+                state.bedCount()
+        );
+        economy.itemStock.putAll(db.loadItems(villageId));
+        db.loadVariants(villageId, economy);
+        economy.jobAssignments.putAll(db.loadJobAssignments(villageId));
+        return economy;
     }
 
     public void syncToDatabase() {
@@ -422,6 +426,19 @@ public class VillageEconomy {
 
     public void setCensusTick(long censusTick) {
         this.censusTick = censusTick;
+    }
+
+    public Map<VillagerProfession, Integer> getCensus() {
+        return census;
+    }
+
+    public long getCensusScanTick() {
+        return censusScanTick;
+    }
+
+    public void setCensus(Map<VillagerProfession, Integer> census, long tick) {
+        this.census = Map.copyOf(census);
+        this.censusScanTick = tick;
     }
 
     public long getNeedsTick() {

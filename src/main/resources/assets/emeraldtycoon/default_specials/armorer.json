@@ -1,0 +1,144 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:iron_chestplate",
+      "enchantments": {
+        "minecraft:protection": 3,
+        "minecraft:unbreaking": 2
+      },
+      "tier": 2,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:iron_ingot",
+          "amount": 8
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_helmet",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:respiration": 3,
+        "minecraft:aqua_affinity": 1,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 5
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 12
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_chestplate",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 8
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_leggings",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 7
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_boots",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:feather_falling": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 4
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 12
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_chestplate",
+      "enchantments": {
+        "minecraft:protection": 4,
+        "minecraft:unbreaking": 3,
+        "minecraft:mending": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 8
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 12
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:iron_ingot",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:coal",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:lava_bucket",
+      "amount": 1,
+      "tier": 2
+    },
+    {
+      "item": "minecraft:diamond",
+      "amount": 2,
+      "tier": 3
+    }
+  ]
+}

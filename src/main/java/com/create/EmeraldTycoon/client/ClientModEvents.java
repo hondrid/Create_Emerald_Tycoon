@@ -40,6 +40,7 @@ public final class ClientModEvents {
         event.register(ModMenuTypes.MANAGEMENT_MENU.get(), com.create.EmeraldTycoon.client.screen.ManagementScreen::new);
         event.register(ModMenuTypes.DIPLOMACY_MENU.get(), com.create.EmeraldTycoon.client.screen.DiplomacyScreen::new);
         event.register(ModMenuTypes.PROJECT_MENU.get(), com.create.EmeraldTycoon.client.screen.ProjectScreen::new);
+        event.register(ModMenuTypes.VILLAGER_MENU.get(), com.create.EmeraldTycoon.client.screen.VillagerScreen::new);
     }
     
     @SubscribeEvent

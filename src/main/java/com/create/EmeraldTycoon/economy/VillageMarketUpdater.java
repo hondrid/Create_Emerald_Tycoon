@@ -63,6 +63,7 @@ public final class VillageMarketUpdater {
 
         VillageEconomySaveData saveData = VillageEconomySaveData.get(level);
         Map<VillagerProfession, Integer> census = scanVillageCensus(level, marketPos);
+        economy.setCensus(census, now);
         int villagers = census.values().stream().mapToInt(Integer::intValue).sum();
         if (villagers == 0) {
             // Everyone being on the road is not the same as the village dying out
@@ -111,7 +112,9 @@ public final class VillageMarketUpdater {
             if (dayPassed && mood == VillageEconomy.MoodState.VIOLENT_RIOT
                     && EmeraldTycoonConfig.VIOLENT_RIOT_EFFECTS.get()) {
                 applyViolentRiotEffects(level, marketPos, villagers);
-                int remaining = scanVillageCensus(level, marketPos).values().stream().mapToInt(Integer::intValue).sum();
+                Map<VillagerProfession, Integer> survivors = scanVillageCensus(level, marketPos);
+                economy.setCensus(survivors, now);
+                int remaining = survivors.values().stream().mapToInt(Integer::intValue).sum();
                 if (remaining == 0 && !hasAnyVillager(level, marketPos)
                         && !TripSavedData.get(level).hasTripFrom(economy.getVillageId())) {
                     saveData.deleteVillage(economy.getVillageId());
@@ -206,6 +209,16 @@ public final class VillageMarketUpdater {
             census.merge(prof, 1, Integer::sum);
         }
         return census;
+    }
+
+    /** The village's last census, rescanned only when it is older than {@code CENSUS_REFRESH_TICKS}. */
+    public static Map<VillagerProfession, Integer> recentCensus(ServerLevel level, BlockPos center,
+                                                                VillageEconomy economy) {
+        long now = level.getGameTime();
+        if (economy.getCensusScanTick() < 0L || now - economy.getCensusScanTick() >= CENSUS_REFRESH_TICKS) {
+            economy.setCensus(scanVillageCensus(level, center), now);
+        }
+        return economy.getCensus();
     }
 
     public static int scanBedCount(ServerLevel level, BlockPos center) {

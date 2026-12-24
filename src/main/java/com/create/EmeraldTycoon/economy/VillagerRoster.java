@@ -54,13 +54,18 @@ public final class VillagerRoster {
     ) {
         /** XP at which the current level started. */
         public int levelFloorXp() {
-            return LEVEL_FLOORS[Math.max(1, Math.min(MAX_LEVEL, level))];
+            return VillagerRoster.levelFloorXp(level);
         }
 
         /** XP needed for the next level, or -1 when the villager is already at max level. */
         public int nextLevelXp() {
             return VillagerRoster.nextLevelXp(level);
         }
+    }
+
+    /** XP at which the given level starts. */
+    public static int levelFloorXp(int level) {
+        return LEVEL_FLOORS[Math.max(1, Math.min(MAX_LEVEL, level))];
     }
 
     public static int nextLevelXp(int level) {

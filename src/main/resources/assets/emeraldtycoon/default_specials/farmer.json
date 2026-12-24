@@ -1,0 +1,68 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:diamond_hoe",
+      "enchantments": {
+        "minecraft:efficiency": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_hoe",
+      "enchantments": {
+        "minecraft:efficiency": 5,
+        "minecraft:unbreaking": 3,
+        "minecraft:mending": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 12
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:wheat",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:carrot",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:bone_meal",
+      "amount": 16,
+      "tier": 1
+    }
+  ]
+}

@@ -134,7 +134,7 @@ public class ExportBlockEntity extends BlockEntity {
         }
 
         MarketCategory.BiomeMultipliers biomeMults = BiomePriceManager.resolve(level.getBiome(worldPosition));
-        Map<VillagerProfession, Integer> census = VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos());
+        Map<VillagerProfession, Integer> census = VillageMarketUpdater.recentCensus(level, marketBE.getBlockPos(), economy);
 
         for (int slot = 0; slot < FILTER_SLOTS; slot++) {
             ItemStack filter = filterItems.get(slot);

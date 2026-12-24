@@ -1,178 +1,256 @@
 package com.create.EmeraldTycoon.network;
 
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
-import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
-import com.create.EmeraldTycoon.economy.CraftingRequest;
-import com.create.EmeraldTycoon.economy.CraftingRequests;
-import com.create.EmeraldTycoon.economy.RequestFilter;
-import com.create.EmeraldTycoon.economy.RequestLists;
+import com.create.EmeraldTycoon.economy.ItemData;
+import com.create.EmeraldTycoon.economy.SpecialOffers;
+import com.create.EmeraldTycoon.economy.SpecialOrder;
+import com.create.EmeraldTycoon.economy.SpecialOrders;
 import com.create.EmeraldTycoon.economy.VillageEconomy;
 import com.create.EmeraldTycoon.economy.VillagerNames;
+import com.create.EmeraldTycoon.economy.VillagerRoster;
+import com.create.EmeraldTycoon.economy.VillagerWishes;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
-import com.create.EmeraldTycoon.menu.ManagementMenu;
-import net.minecraft.network.FriendlyByteBuf;
+import com.create.EmeraldTycoon.menu.VillagerMenu;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Server -> client: everything the Requests tab needs besides the recipes (the client already has those):
- * the server's limits and item rules, the village stock (ingredients come from it) and the village's open orders.
+ * Server -> client, for the Requests tab of the villager menu: what the villager wishes for, what their profession
+ * can make as a special order (with fees and the ingredients' stock), and the village's open orders.
+ * Uses RegistryFriendlyByteBuf so the finished items travel with their enchantments.
  */
 public record RequestsPayload(
-        boolean enabled,
-        RequestFilter.Rules rules,
-        int maxCrafts,
-        int craftsPerDay,
-        int maxQueue,
-        List<StockEntry> stock,
-        List<RequestInfo> requests
+        List<VillagerRequests> villagers,
+        List<ProfessionOffers> professions,
+        List<OrderInfo> orders
 ) implements CustomPacketPayload {
 
-    public static final int MAX_RULE_ENTRIES = RequestLists.MAX_ENTRIES;
-    public static final int MAX_STOCK = 512;
-    public static final int MAX_REQUESTS = 64;
+    public static final int MAX_VILLAGERS = 64;
+    public static final int MAX_PROFESSIONS = 16;
+    public static final int MAX_OFFERS = 16;
+    public static final int MAX_INPUTS = SpecialOffers.MAX_INPUTS;
+    public static final int MAX_ORDERS = 64;
 
-    public record StockEntry(ResourceLocation item, int count) {}
+    /** stock is what the village holds. In an order's missing list, amount is how many are still short. */
+    public record InputInfo(ResourceLocation item, int amount, int stock) {}
 
-    /**
-     * villagerName comes from the server so orders for a villager who has since died still show.
-     * waiting: the village stock cannot cover a single craft right now.
-     * canCancel: the viewer owns the order or is an operator.
-     */
-    public record RequestInfo(
+    public record OfferInfo(String key, ItemStack result, int tier, int days, long fee, List<InputInfo> inputs) {}
+
+    public record ProfessionOffers(ResourceLocation profession, List<OfferInfo> offers) {}
+
+    public record WishInfo(ResourceLocation item, int amount, int daysLeft) {}
+
+    /** delightDays is 0 when the villager is not delighted. */
+    public record VillagerRequests(UUID id, @Nullable WishInfo wish, int delightDays) {}
+
+    /** daysLeft is -1 while the order waits for its ingredients; missing lists what the stock still lacks. */
+    public record OrderInfo(
             UUID id,
             UUID villagerId,
             String villagerName,
-            ResourceLocation item,
-            int resultCount,
-            int done,
-            int total,
-            String owner,
-            boolean canCancel,
-            boolean waiting,
-            long feePaid
+            ItemStack result,
+            String ownerName,
+            int daysLeft,
+            int daysTotal,
+            long fee,
+            List<InputInfo> missing
     ) {}
 
     public static final Type<RequestsPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(EmeraldTycoonMain.MODID, "requests"));
 
-    public static final StreamCodec<FriendlyByteBuf, RequestsPayload> STREAM_CODEC =
+    public static final StreamCodec<RegistryFriendlyByteBuf, RequestsPayload> STREAM_CODEC =
             StreamCodec.of(RequestsPayload::write, RequestsPayload::read);
 
-    public static RequestsPayload build(ServerPlayer player, ServerLevel level, VillageEconomy economy) {
-        List<StockEntry> stock = new ArrayList<>();
-        for (Map.Entry<ResourceLocation, Integer> e : economy.getAllItemStock().entrySet()) {
-            if (stock.size() >= MAX_STOCK) {
+    /**
+     * What the villager menu needs for one villager: their wish, their profession's special items and the
+     * village's open orders for them. Orders of villagers who are no longer around are included too, so that they
+     * can still be cancelled from any villager's menu.
+     */
+    public static RequestsPayload build(ServerPlayer player, ServerLevel level, BlockPos market, VillageEconomy economy,
+                                        UUID focus) {
+        int today = VillagerWishes.today(level);
+        List<VillagerRequests> villagers = new ArrayList<>();
+        Map<ResourceLocation, List<OfferInfo>> professions = new LinkedHashMap<>();
+        Set<UUID> present = new HashSet<>();
+
+        for (Villager villager : VillagerRoster.nearby(level, market)) {
+            present.add(villager.getUUID());
+            if (!villager.getUUID().equals(focus)) {
+                continue;
+            }
+            VillagerWishes.Wish wish = VillagerWishes.current(villager, today);
+            int delight = VillagerWishes.delightDaysLeft(villager, today);
+            boolean hasOffers = !SpecialOffers.offersFor(villager).isEmpty();
+            ResourceLocation profession =
+                    BuiltInRegistries.VILLAGER_PROFESSION.getKey(villager.getVillagerData().getProfession());
+            if (hasOffers) {
+                professions.put(profession, offersOf(level, economy, SpecialOffers.offersFor(villager)));
+            }
+            villagers.add(new VillagerRequests(villager.getUUID(),
+                    wish == null ? null : new WishInfo(wish.item(), wish.amount(), wish.daysLeft(today)),
+                    delight));
+        }
+
+        List<ProfessionOffers> offers = new ArrayList<>();
+        professions.forEach((id, list) -> offers.add(new ProfessionOffers(id, list)));
+
+        List<OrderInfo> orders = new ArrayList<>();
+        for (SpecialOrder order : EconomyDatabaseManager.getSpecialOrders(economy.getVillageId())) {
+            if (orders.size() >= MAX_ORDERS) {
                 break;
             }
-            stock.add(new StockEntry(e.getKey(), e.getValue()));
+            if (!order.villagerId().equals(focus) && present.contains(order.villagerId())) {
+                continue;   // another villager's order; it shows in that villager's menu
+            }
+            ItemStack result = ItemData.decode(order.resultData(), level.registryAccess());
+            if (result.isEmpty()) {
+                continue;
+            }
+            List<InputInfo> missing = new ArrayList<>();
+            if (!order.started()) {
+                SpecialOrders.missing(economy, order).forEach((id, lacking) -> {
+                    if (missing.size() < MAX_INPUTS) {
+                        missing.add(new InputInfo(id, lacking, economy.getItemStock(id)));
+                    }
+                });
+            }
+            orders.add(new OrderInfo(order.id(), order.villagerId(), VillagerNames.nameFor(order.villagerId()),
+                    result, order.ownerName(), order.daysLeft(), order.daysTotal(), order.feePaid(), missing));
         }
-        List<RequestInfo> requests = new ArrayList<>();
-        Map<ResourceLocation, Boolean> waitingByItem = new HashMap<>();   // several orders often share an item
-        for (CraftingRequest r : EconomyDatabaseManager.getRequests(economy.getVillageId())) {
-            if (requests.size() >= MAX_REQUESTS) {
+        return new RequestsPayload(villagers, offers, orders);
+    }
+
+    private static List<OfferInfo> offersOf(ServerLevel level, VillageEconomy economy, List<SpecialOffers.Offer> offers) {
+        List<OfferInfo> out = new ArrayList<>();
+        for (SpecialOffers.Offer offer : offers) {
+            if (out.size() >= MAX_OFFERS) {
                 break;
             }
-            requests.add(new RequestInfo(r.id(), r.villagerId(), VillagerNames.nameFor(r.villagerId()), r.item(),
-                    r.resultCount(), r.done(), r.total(), r.ownerName(),
-                    r.ownerId().equals(player.getUUID()) || player.hasPermissions(2),
-                    waitingByItem.computeIfAbsent(r.item(), item -> CraftingRequests.isWaiting(level, economy, item)),
-                    r.feePaid()));
+            ItemStack result = offer.result(level.registryAccess());
+            if (result.isEmpty() || offer.key().length() > 500) {
+                continue;   // an enchantment this server doesn't know, or a key too long to send
+            }
+            List<InputInfo> inputs = new ArrayList<>();
+            for (SpecialOffers.Input input : offer.inputs()) {
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(input.item());
+                inputs.add(new InputInfo(id, input.amount(), economy.getItemStock(id)));
+            }
+            out.add(new OfferInfo(offer.key(), result, offer.tier(), offer.days(), SpecialOrders.fee(result), inputs));
         }
-        return new RequestsPayload(
-                EmeraldTycoonConfig.REQUESTS_ENABLED.get(),
-                RequestFilter.configured(),
-                EmeraldTycoonConfig.REQUEST_MAX_CRAFTS.get(),
-                EmeraldTycoonConfig.REQUEST_CRAFTS_PER_DAY.get(),
-                EmeraldTycoonConfig.REQUEST_MAX_QUEUE.get(),
-                stock,
-                requests);
+        return out;
     }
 
-    private static void write(FriendlyByteBuf buf, RequestsPayload p) {
-        buf.writeBoolean(p.enabled);
-        buf.writeBoolean(p.rules.vanillaBlocks());
-        writeStrings(buf, p.rules.blacklist());
-        writeStrings(buf, p.rules.whitelist());
-        buf.writeVarInt(p.maxCrafts);
-        buf.writeVarInt(p.craftsPerDay);
-        buf.writeVarInt(p.maxQueue);
+    // ------------------------------------------------------------------ wire format
 
-        List<StockEntry> stock = p.stock.size() > MAX_STOCK ? p.stock.subList(0, MAX_STOCK) : p.stock;
-        buf.writeVarInt(stock.size());
-        for (StockEntry s : stock) {
-            buf.writeResourceLocation(s.item());
-            buf.writeVarInt(s.count());
+    private static void write(RegistryFriendlyByteBuf buf, RequestsPayload p) {
+        buf.writeVarInt(p.villagers.size());
+        for (VillagerRequests v : p.villagers) {
+            buf.writeUUID(v.id());
+            buf.writeBoolean(v.wish() != null);
+            if (v.wish() != null) {
+                buf.writeResourceLocation(v.wish().item());
+                buf.writeVarInt(v.wish().amount());
+                buf.writeVarInt(v.wish().daysLeft());
+            }
+            buf.writeVarInt(v.delightDays());
         }
-
-        List<RequestInfo> requests = p.requests.size() > MAX_REQUESTS ? p.requests.subList(0, MAX_REQUESTS) : p.requests;
-        buf.writeVarInt(requests.size());
-        for (RequestInfo r : requests) {
-            buf.writeUUID(r.id());
-            buf.writeUUID(r.villagerId());
-            buf.writeUtf(r.villagerName());
-            buf.writeResourceLocation(r.item());
-            buf.writeVarInt(r.resultCount());
-            buf.writeVarInt(r.done());
-            buf.writeVarInt(r.total());
-            buf.writeUtf(r.owner());
-            buf.writeBoolean(r.canCancel());
-            buf.writeBoolean(r.waiting());
-            buf.writeVarLong(r.feePaid());
+        buf.writeVarInt(p.professions.size());
+        for (ProfessionOffers prof : p.professions) {
+            buf.writeResourceLocation(prof.profession());
+            buf.writeVarInt(prof.offers().size());
+            for (OfferInfo o : prof.offers()) {
+                buf.writeUtf(o.key(), 512);
+                ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, o.result());
+                buf.writeVarInt(o.tier());
+                buf.writeVarInt(o.days());
+                buf.writeVarLong(o.fee());
+                writeInputs(buf, o.inputs());
+            }
         }
-    }
-
-    private static RequestsPayload read(FriendlyByteBuf buf) {
-        boolean enabled = buf.readBoolean();
-        boolean vanillaBlocks = buf.readBoolean();
-        List<String> blacklist = readStrings(buf);
-        List<String> whitelist = readStrings(buf);
-        int maxCrafts = buf.readVarInt();
-        int craftsPerDay = buf.readVarInt();
-        int maxQueue = buf.readVarInt();
-
-        int stockCount = Math.min(MAX_STOCK, Math.max(0, buf.readVarInt()));
-        List<StockEntry> stock = new ArrayList<>(stockCount);
-        for (int i = 0; i < stockCount; i++) {
-            stock.add(new StockEntry(buf.readResourceLocation(), buf.readVarInt()));
-        }
-
-        int requestCount = Math.min(MAX_REQUESTS, Math.max(0, buf.readVarInt()));
-        List<RequestInfo> requests = new ArrayList<>(requestCount);
-        for (int i = 0; i < requestCount; i++) {
-            requests.add(new RequestInfo(buf.readUUID(), buf.readUUID(), buf.readUtf(), buf.readResourceLocation(),
-                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(),
-                    buf.readBoolean(), buf.readBoolean(), buf.readVarLong()));
-        }
-        return new RequestsPayload(enabled, new RequestFilter.Rules(blacklist, whitelist, vanillaBlocks),
-                maxCrafts, craftsPerDay, maxQueue, stock, requests);
-    }
-
-    private static void writeStrings(FriendlyByteBuf buf, List<String> entries) {
-        List<String> list = entries.size() > MAX_RULE_ENTRIES ? entries.subList(0, MAX_RULE_ENTRIES) : entries;
-        buf.writeVarInt(list.size());
-        for (String entry : list) {
-            buf.writeUtf(entry, 256);
+        buf.writeVarInt(p.orders.size());
+        for (OrderInfo o : p.orders) {
+            buf.writeUUID(o.id());
+            buf.writeUUID(o.villagerId());
+            buf.writeUtf(o.villagerName(), 64);
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, o.result());
+            buf.writeUtf(o.ownerName(), 64);
+            buf.writeVarInt(o.daysLeft() + 1);   // -1 (waiting) is sent as 0
+            buf.writeVarInt(o.daysTotal());
+            buf.writeVarLong(o.fee());
+            writeInputs(buf, o.missing());
         }
     }
 
-    private static List<String> readStrings(FriendlyByteBuf buf) {
-        int count = Math.min(MAX_RULE_ENTRIES, Math.max(0, buf.readVarInt()));
-        List<String> list = new ArrayList<>(count);
+    private static void writeInputs(RegistryFriendlyByteBuf buf, List<InputInfo> inputs) {
+        int count = Math.min(MAX_INPUTS, inputs.size());
+        buf.writeVarInt(count);
         for (int i = 0; i < count; i++) {
-            list.add(buf.readUtf(256));
+            InputInfo in = inputs.get(i);
+            buf.writeResourceLocation(in.item());
+            buf.writeVarInt(in.amount());
+            buf.writeVarInt(in.stock());
         }
-        return list;
+    }
+
+    private static List<InputInfo> readInputs(RegistryFriendlyByteBuf buf) {
+        int count = Math.min(MAX_INPUTS, Math.max(0, buf.readVarInt()));
+        List<InputInfo> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            out.add(new InputInfo(buf.readResourceLocation(), buf.readVarInt(), buf.readVarInt()));
+        }
+        return out;
+    }
+
+    private static RequestsPayload read(RegistryFriendlyByteBuf buf) {
+        int villagerCount = Math.min(MAX_VILLAGERS, Math.max(0, buf.readVarInt()));
+        List<VillagerRequests> villagers = new ArrayList<>(villagerCount);
+        for (int i = 0; i < villagerCount; i++) {
+            UUID id = buf.readUUID();
+            WishInfo wish = null;
+            if (buf.readBoolean()) {
+                wish = new WishInfo(buf.readResourceLocation(), buf.readVarInt(), buf.readVarInt());
+            }
+            villagers.add(new VillagerRequests(id, wish, buf.readVarInt()));
+        }
+        int professionCount = Math.min(MAX_PROFESSIONS, Math.max(0, buf.readVarInt()));
+        List<ProfessionOffers> professions = new ArrayList<>(professionCount);
+        for (int i = 0; i < professionCount; i++) {
+            ResourceLocation profession = buf.readResourceLocation();
+            int offerCount = Math.min(MAX_OFFERS, Math.max(0, buf.readVarInt()));
+            List<OfferInfo> offers = new ArrayList<>(offerCount);
+            for (int j = 0; j < offerCount; j++) {
+                offers.add(new OfferInfo(buf.readUtf(512), ItemStack.OPTIONAL_STREAM_CODEC.decode(buf),
+                        buf.readVarInt(), buf.readVarInt(), buf.readVarLong(), readInputs(buf)));
+            }
+            professions.add(new ProfessionOffers(profession, offers));
+        }
+        int orderCount = Math.min(MAX_ORDERS, Math.max(0, buf.readVarInt()));
+        List<OrderInfo> orders = new ArrayList<>(orderCount);
+        for (int i = 0; i < orderCount; i++) {
+            orders.add(new OrderInfo(buf.readUUID(), buf.readUUID(), buf.readUtf(64),
+                    ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readUtf(64),
+                    buf.readVarInt() - 1, buf.readVarInt(), buf.readVarLong(), readInputs(buf)));
+        }
+        return new RequestsPayload(villagers, professions, orders);
     }
 
     @Override
@@ -182,7 +260,7 @@ public record RequestsPayload(
 
     public static void handleClient(RequestsPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (context.player() != null && context.player().containerMenu instanceof ManagementMenu menu) {
+            if (context.player() != null && context.player().containerMenu instanceof VillagerMenu menu) {
                 menu.setRequests(payload);
             }
         });

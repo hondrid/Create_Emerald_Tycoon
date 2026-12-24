@@ -1,0 +1,56 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:experience_bottle",
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:glass_bottle",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 4
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_golden_apple",
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:gold_block",
+          "amount": 8
+        },
+        {
+          "item": "minecraft:apple",
+          "amount": 1
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:nether_wart",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:redstone",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:glowstone_dust",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:ender_pearl",
+      "amount": 1,
+      "tier": 3
+    }
+  ]
+}

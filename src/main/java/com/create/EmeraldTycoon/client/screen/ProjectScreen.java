@@ -6,22 +6,31 @@ import com.create.EmeraldTycoon.network.ProjectSyncPayload;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.UUID;
 
-/** Project Block screen: the priority queue on one tab, builder assignment on the other. */
+/** Project Block screen: priority queue, builder assignment and materials. */
 public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
     private static final int LIST_Y = 48;
     private static final int QUEUE_ROW = 10;
     private static final int BUILDER_ROW = 12;
     private static final int BUILDER_ROWS = 15;
+    private static final int MATERIAL_Y = 74;
+    private static final int MATERIAL_ROW = 18;
+    private static final int MATERIAL_ROWS = 8;
+    private static final int NEED_RIGHT = 182;
+    private static final int STOCK_RIGHT = 238;
 
     private Button queueTab;
     private Button buildersTab;
+    private Button materialsTab;
+    private int materialScroll = 0;
     private int tab = ProjectMenu.TAB_QUEUE;
     private UUID selected;
     private int scroll = 0;
@@ -39,6 +48,8 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
                 b -> selectTab(ProjectMenu.TAB_QUEUE)).bounds(leftPos + 8, topPos + 18, 60, 14).build());
         buildersTab = addRenderableWidget(Button.builder(Component.literal("Builders"),
                 b -> selectTab(ProjectMenu.TAB_BUILDERS)).bounds(leftPos + 70, topPos + 18, 60, 14).build());
+        materialsTab = addRenderableWidget(Button.builder(Component.literal("Materials"),
+                b -> selectTab(ProjectMenu.TAB_MATERIALS)).bounds(leftPos + 132, topPos + 18, 60, 14).build());
         selectTab(tab);
     }
 
@@ -47,6 +58,8 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
         menu.setTab(next);
         queueTab.active = next != ProjectMenu.TAB_QUEUE;
         buildersTab.active = next != ProjectMenu.TAB_BUILDERS;
+        materialsTab.active = next != ProjectMenu.TAB_MATERIALS;
+        materialScroll = 0;
     }
 
     @Override
@@ -68,8 +81,10 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
         line(g, view.header(), 8, 36, imageWidth - 16, PanelText.MUTED);
         if (tab == ProjectMenu.TAB_QUEUE) {
             renderQueue(g, view);
-        } else {
+        } else if (tab == ProjectMenu.TAB_BUILDERS) {
             renderBuilders(g, view);
+        } else {
+            renderMaterials(g, view);
         }
     }
 
@@ -78,7 +93,7 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
         for (int i = 0; i < view.projects().size(); i++) {
             ProjectSyncPayload.ProjectView p = view.projects().get(i);
             int y = LIST_Y + i * QUEUE_ROW;
-            boolean isChosen = p.id().equals(selected) || (selected == null && i == 0);
+            boolean isChosen = p == shownProject(view);
             if (isChosen) chosen = p;
             int percent = p.total() == 0 ? 0 : p.placed() * 100 / p.total();
             line(g, (i + 1) + ". " + p.name() + (p.complete() ? "  done" : "  " + percent + "%"), 8, y, 188,
@@ -90,16 +105,65 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
         if (view.projects().isEmpty()) {
             line(g, "Put a positioned schematic in the slot below.", 8, LIST_Y, imageWidth - 16, PanelText.MUTED);
         }
-        String detail = view.message();
-        String extra = "";
+        String status = "";
         if (chosen != null && !chosen.complete()) {
-            extra = chosen.missing().isEmpty() ? "Materials are all in stock" : "Missing: " + chosen.missing();
-            if (chosen.obstructed() > 0) {
-                detail = chosen.obstructed() + " spots are blocked by other blocks";
-            }
+            long lacking = chosen.materials().stream().filter(m -> m.need() > m.have()).count();
+            status = lacking == 0 ? "Materials are all in stock"
+                    : "Short of " + lacking + (lacking == 1 ? " material" : " materials") + " (see Materials)";
         }
-        line(g, extra, 8, 140, 210, PanelText.TEXT);
+        line(g, status, 8, 140, 210, PanelText.TEXT);
+        String detail = chosen != null && !chosen.complete() && chosen.obstructed() > 0
+                ? chosen.obstructed() + " spots are blocked by other blocks" : view.message();
         line(g, detail, 8, 151, 210, PanelText.WARN);
+    }
+
+    /** The project picked on the Projects tab, otherwise the first one still being built. */
+    private ProjectSyncPayload.ProjectView shownProject(ProjectSyncPayload view) {
+        for (ProjectSyncPayload.ProjectView p : view.projects()) {
+            if (p.id().equals(selected)) return p;
+        }
+        for (ProjectSyncPayload.ProjectView p : view.projects()) {
+            if (!p.complete()) return p;
+        }
+        return view.projects().isEmpty() ? null : view.projects().get(0);
+    }
+
+    private void renderMaterials(GuiGraphics g, ProjectSyncPayload view) {
+        ProjectSyncPayload.ProjectView project = shownProject(view);
+        if (project == null) {
+            line(g, "No projects queued.", 8, LIST_Y, imageWidth - 16, PanelText.MUTED);
+            return;
+        }
+        line(g, project.name(), 8, LIST_Y, imageWidth - 16, PanelText.ACCENT);
+        if (project.materials().isEmpty()) {
+            line(g, project.complete() ? "Finished." : "Nothing left to gather.", 8, MATERIAL_Y,
+                    imageWidth - 16, PanelText.MUTED);
+            return;
+        }
+        rightAligned(g, "Needed", NEED_RIGHT, 62, PanelText.MUTED);
+        rightAligned(g, "In stock", STOCK_RIGHT, 62, PanelText.MUTED);
+        g.fill(8, 71, imageWidth - 8, 72, 0xFF3A424D);
+
+        materialScroll = Math.max(0, Math.min(materialScroll, project.materials().size() - MATERIAL_ROWS));
+        for (int row = 0; row < MATERIAL_ROWS && row + materialScroll < project.materials().size(); row++) {
+            ProjectSyncPayload.MaterialView m = project.materials().get(row + materialScroll);
+            int y = MATERIAL_Y + row * MATERIAL_ROW;
+            if (row % 2 == 1) g.fill(6, y - 1, imageWidth - 6, y + 17, 0x18FFFFFF);
+            ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(m.item()));
+            g.renderItem(stack, 8, y);
+            line(g, stack.getHoverName().getString(), 28, y + 4, 116, PanelText.TEXT);
+            rightAligned(g, String.valueOf(m.need()), NEED_RIGHT, y + 4, PanelText.TEXT);
+            rightAligned(g, String.valueOf(m.have()), STOCK_RIGHT, y + 4,
+                    m.have() >= m.need() ? PanelText.ACCENT : PanelText.WARN);
+        }
+        int hidden = project.materials().size() - MATERIAL_ROWS;
+        if (hidden > 0) {
+            line(g, "Scroll for more", 8, 224, imageWidth - 16, PanelText.MUTED);
+        }
+    }
+
+    private void rightAligned(GuiGraphics g, String text, int right, int y, int color) {
+        g.drawString(font, text, right - font.width(text), y, color, false);
     }
 
     private void renderBuilders(GuiGraphics g, ProjectSyncPayload view) {
@@ -134,7 +198,7 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
                     else if (x >= 230) send(2, id);
                     return true;
                 }
-            } else {
+            } else if (tab == ProjectMenu.TAB_BUILDERS) {
                 int row = (int) (y - LIST_Y) / BUILDER_ROW;
                 if (row < BUILDER_ROWS && row + scroll < view.villagers().size()) {
                     send(3, view.villagers().get(row + scroll).id());
@@ -155,6 +219,10 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
             scroll -= (int) Math.signum(scrollY);
             return true;
         }
+        if (tab == ProjectMenu.TAB_MATERIALS) {
+            materialScroll -= (int) Math.signum(scrollY);
+            return true;
+        }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
@@ -162,17 +230,5 @@ public class ProjectScreen extends AbstractContainerScreen<ProjectMenu> {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         renderTooltip(g, mouseX, mouseY);
-        // The full list of missing materials rarely fits on one line
-        ProjectSyncPayload view = menu.view();
-        double x = mouseX - leftPos;
-        double y = mouseY - topPos;
-        if (view != null && tab == ProjectMenu.TAB_QUEUE && x >= 8 && x < 218 && y >= 139 && y < 149) {
-            view.projects().stream()
-                    .filter(p -> selected == null || p.id().equals(selected))
-                    .findFirst()
-                    .filter(p -> !p.missing().isEmpty())
-                    .ifPresent(p -> g.renderTooltip(font,
-                            font.split(Component.literal("Missing: " + p.missing()), 200), mouseX, mouseY));
-        }
     }
 }

@@ -3,6 +3,7 @@ package com.create.EmeraldTycoon.economy;
 import com.create.EmeraldTycoon.EmeraldTycoonMain;
 import com.create.EmeraldTycoon.config.EmeraldTycoonConfig;
 import com.create.EmeraldTycoon.economy.db.EconomyDatabaseManager;
+import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -13,8 +14,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
+import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -28,6 +31,9 @@ import java.util.UUID;
 public class VillageEconomySaveData extends SavedData {
     public static final String DATA_NAME = EmeraldTycoonMain.MODID + "_village_economy";
 
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final long READ_RETRY_MILLIS = 10_000L;
+
     public record PendingBellRebind(UUID villageId, BlockPos originPos, int brokenOnDay) {
         public boolean isExpired(int currentDay, int graceDays) {
             return (currentDay - brokenOnDay) > graceDays;
@@ -35,6 +41,8 @@ public class VillageEconomySaveData extends SavedData {
     }
 
     private final Map<UUID, VillageEconomy> economies = new HashMap<>();
+    /** Villages whose last database read failed, with the time of the next attempt. */
+    private final Map<UUID, Long> unreadable = new HashMap<>();
     private final Map<BlockPos, UUID> bellToVillageId = new HashMap<>();
     private final List<PendingBellRebind> pendingRebinds = new ArrayList<>();
     private final Set<BlockPos> marketPositions = new HashSet<>();
@@ -102,25 +110,46 @@ public class VillageEconomySaveData extends SavedData {
         return Collections.unmodifiableSet(marketPositions);
     }
 
+    /** Null when there is no such village, or it can't be read right now (see {@link #isUnreadable}). */
     @Nullable
     public VillageEconomy getEconomy(UUID villageId) {
         if (villageId == null) {
             return null;
         }
         VillageEconomy existing = economies.get(villageId);
-        if (existing != null) {
-            return existing;
-        }
-        VillageEconomy fromDb = VillageEconomy.loadFromDatabase(villageId, 0);
-        if (fromDb != null) {
-            economies.put(villageId, fromDb);
-        }
-        return fromDb;
+        return existing != null ? existing : readEconomy(villageId, 0);
     }
 
+    /** True when a village may well be saved but the last attempt to read it failed. */
+    public boolean isUnreadable(UUID villageId) {
+        return unreadable.containsKey(villageId);
+    }
+
+    @Nullable
+    private VillageEconomy readEconomy(UUID villageId, int fallbackDay) {
+        Long retryAt = unreadable.get(villageId);
+        if (retryAt != null && System.currentTimeMillis() < retryAt) {
+            return null;
+        }
+        try {
+            VillageEconomy loaded = VillageEconomy.loadFromDatabase(villageId, fallbackDay);
+            unreadable.remove(villageId);
+            if (loaded != null) {
+                economies.put(villageId, loaded);
+            }
+            return loaded;
+        } catch (SQLException | RuntimeException e) {
+            unreadable.put(villageId, System.currentTimeMillis() + READ_RETRY_MILLIS);
+            LOGGER.error("Could not read village {}; it is paused and its saved data is left alone", villageId, e);
+            return null;
+        }
+    }
+
+    /** Null only when the village can't be read, so nothing is created on top of saved data. */
+    @Nullable
     public VillageEconomy getOrCreateEconomy(UUID villageId, int currentDay) {
         VillageEconomy existing = getEconomy(villageId);
-        if (existing != null) {
+        if (existing != null || isUnreadable(villageId)) {
             return existing;
         }
         VillageEconomy created = new VillageEconomy(villageId, currentDay);
@@ -128,6 +157,15 @@ public class VillageEconomySaveData extends SavedData {
         EconomyDatabaseManager.syncVillageToDatabase(created);
         setDirty();
         return created;
+    }
+
+    private void preload(UUID villageId, int fallbackDay) {
+        if (economies.containsKey(villageId)) {
+            return;
+        }
+        if (readEconomy(villageId, fallbackDay) == null && !isUnreadable(villageId)) {
+            economies.put(villageId, new VillageEconomy(villageId, fallbackDay));
+        }
     }
 
     public void recordBellBroken(BlockPos brokenBellPos, int currentDay) {
@@ -145,6 +183,7 @@ public class VillageEconomySaveData extends SavedData {
         }
     }
 
+    @Nullable
     public VillageEconomy getOrCreateForBell(BlockPos bellPos, int currentDay) {
         BlockPos immutablePos = bellPos.immutable();
         int graceDays = EmeraldTycoonConfig.BELL_GRACE_DAYS.get();
@@ -288,11 +327,7 @@ public class VillageEconomySaveData extends SavedData {
             UUID id = link.getUUID("VillageId");
             int fallbackDay = link.getInt("LastUpdatedDay");
 
-            VillageEconomy economy = VillageEconomy.loadFromDatabase(id, fallbackDay);
-            if (economy == null) {
-                economy = new VillageEconomy(id, fallbackDay);
-            }
-            data.economies.put(id, economy);
+            data.preload(id, fallbackDay);
         }
 
         ListTag bellList = tag.getList("BellBindings", Tag.TAG_COMPOUND);
@@ -302,10 +337,7 @@ public class VillageEconomySaveData extends SavedData {
             if (bellPos != null && bellEntry.hasUUID("VillageId")) {
                 UUID id = bellEntry.getUUID("VillageId");
                 data.bellToVillageId.put(bellPos.immutable(), id);
-                data.economies.computeIfAbsent(id, k -> {
-                    VillageEconomy loaded = VillageEconomy.loadFromDatabase(k, 0);
-                    return loaded != null ? loaded : new VillageEconomy(k, 0);
-                });
+                data.preload(id, 0);
             }
         }
 
@@ -350,6 +382,7 @@ public class VillageEconomySaveData extends SavedData {
 
     public void deleteVillage(UUID villageId) {
         if (villageId == null) return;
+        unreadable.remove(villageId);
         boolean removedEconomy = economies.remove(villageId) != null;
         boolean removedBells = bellToVillageId.values().removeIf(id -> id.equals(villageId));
         boolean removedPending = pendingRebinds.removeIf(p -> p.villageId().equals(villageId));

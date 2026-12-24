@@ -33,6 +33,7 @@ import java.util.UUID;
 public class ProjectMenu extends AbstractContainerMenu {
     public static final int TAB_QUEUE = 0;
     public static final int TAB_BUILDERS = 1;
+    public static final int TAB_MATERIALS = 2;
     public static final int ADD_X = 224;
     public static final int ADD_Y = 140;
     public static final int INV_X = 44;
@@ -157,6 +158,10 @@ public class ProjectMenu extends AbstractContainerMenu {
         }
         VillageEconomy economy = link.economy();
         boolean here = BuilderJobs.id(pos).equals(economy.getJobAssignment(villagerId));
+        if (!here && block.crew(level, link).size() >= ProjectBlockEntity.MAX_BUILDERS) {
+            message = "A project can have at most " + ProjectBlockEntity.MAX_BUILDERS + " builders.";
+            return;
+        }
         economy.setJobAssignment(villagerId, here ? null : BuilderJobs.id(pos));
         message = here ? "Back to their usual job." : "Builds from the next village day, and won't produce meanwhile.";
     }
@@ -185,14 +190,18 @@ public class ProjectMenu extends AbstractContainerMenu {
             for (Project project : block.projects()) {
                 Project.Summary summary = project.summarize(level, economy);
                 projects.add(new ProjectSyncPayload.ProjectView(project.id(), project.name(), summary.placed(),
-                        summary.total(), summary.obstructed(), project.complete(), summary.missing()));
+                        summary.total(), summary.obstructed(), project.complete(),
+                        summary.materials().stream()
+                                .map(mat -> new ProjectSyncPayload.MaterialView(
+                                        BuiltInRegistries.ITEM.getKey(mat.item()), mat.need(), mat.have()))
+                                .toList()));
             }
             header = economy.getMoodState().areExportsBlocked() ? "Halted: the village is rioting"
-                    : builders + " builders, " + block.blocksLeft() + " blocks left today";
+                    : builders + "/" + ProjectBlockEntity.MAX_BUILDERS + " builders, " + block.blocksLeft() + " blocks left today";
         } else {
             for (Project project : block.projects()) {
                 projects.add(new ProjectSyncPayload.ProjectView(project.id(), project.name(), 0, 0, 0,
-                        project.complete(), ""));
+                        project.complete(), List.of()));
             }
         }
         PacketDistributor.sendToPlayer(serverPlayer,

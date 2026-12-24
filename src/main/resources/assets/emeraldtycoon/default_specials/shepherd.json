@@ -1,0 +1,40 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:shears",
+      "enchantments": {
+        "minecraft:efficiency": 5,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:iron_ingot",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:white_wool",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:string",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:blue_dye",
+      "amount": 4,
+      "tier": 1
+    }
+  ]
+}

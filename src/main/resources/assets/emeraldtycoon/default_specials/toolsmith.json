@@ -1,0 +1,162 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:iron_pickaxe",
+      "enchantments": {
+        "minecraft:efficiency": 3,
+        "minecraft:unbreaking": 2
+      },
+      "tier": 2,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:iron_ingot",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_pickaxe",
+      "enchantments": {
+        "minecraft:efficiency": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_pickaxe",
+      "enchantments": {
+        "minecraft:efficiency": 5,
+        "minecraft:unbreaking": 3,
+        "minecraft:silk_touch": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 12
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_pickaxe",
+      "enchantments": {
+        "minecraft:efficiency": 5,
+        "minecraft:unbreaking": 3,
+        "minecraft:fortune": 3,
+        "minecraft:mending": 1
+      },
+      "tier": 5,
+      "days": 4,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 15
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_shovel",
+      "enchantments": {
+        "minecraft:efficiency": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:diamond_axe",
+      "enchantments": {
+        "minecraft:efficiency": 4,
+        "minecraft:unbreaking": 3
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:diamond",
+          "amount": 3
+        },
+        {
+          "item": "minecraft:stick",
+          "amount": 2
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:iron_ingot",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:coal",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:diamond",
+      "amount": 2,
+      "tier": 3
+    }
+  ]
+}

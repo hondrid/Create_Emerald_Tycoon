@@ -129,10 +129,15 @@ public final class DailyVillageEconomy {
             writeDiary(economy, villager, day, plan, made, wage, needs, filled, meal, levelBefore);
         }
 
-        // 3. Crafting requests from players: villagers work on them on top of their normal job
-        CraftingRequests.processDay(level, economy, villagers.stream()
+        // 3. Special orders from players: villagers work on them on top of their normal job
+        SpecialOrders.processDay(level, economy, villagers.stream()
                 .filter(v -> !BuilderJobs.isBuilder(economy.getJobAssignment(v.getUUID())))
                 .toList(), day);
+
+        // 4. Wishes: villagers ask for things their profession values (only on the real current day)
+        if (today) {
+            VillagerWishes.processDay(level, economy, villagers, day);
+        }
     }
 
     /** Up to four diary lines per working villager per day. {@code made} is null when nothing was produced. */

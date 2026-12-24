@@ -18,7 +18,9 @@ public record ProjectSyncPayload(int containerId, String header, String message,
         implements CustomPacketPayload {
 
     public record ProjectView(UUID id, String name, int placed, int total, int obstructed, boolean complete,
-                              String missing) {}
+                              List<MaterialView> materials) {}
+
+    public record MaterialView(ResourceLocation item, int need, int have) {}
 
     /** {@code assigned}: 0 usual job, 1 builds here, 2 builds for another Project Block. */
     public record VillagerView(UUID id, String name, ResourceLocation profession, int assigned) {}
@@ -41,7 +43,12 @@ public record ProjectSyncPayload(int containerId, String header, String message,
             buf.writeVarInt(p.total);
             buf.writeVarInt(p.obstructed);
             buf.writeBoolean(p.complete);
-            buf.writeUtf(shorten(p.missing, 1024), 1024);
+            buf.writeVarInt(p.materials.size());
+            for (MaterialView m : p.materials) {
+                buf.writeResourceLocation(m.item);
+                buf.writeVarInt(m.need);
+                buf.writeVarInt(m.have);
+            }
         }
         buf.writeVarInt(payload.villagers.size());
         for (VillagerView v : payload.villagers) {
@@ -60,7 +67,7 @@ public record ProjectSyncPayload(int containerId, String header, String message,
         List<ProjectView> projects = new ArrayList<>();
         for (int i = 0; i < projectCount; i++) {
             projects.add(new ProjectView(buf.readUUID(), buf.readUtf(128), buf.readVarInt(), buf.readVarInt(),
-                    buf.readVarInt(), buf.readBoolean(), buf.readUtf(1024)));
+                    buf.readVarInt(), buf.readBoolean(), readMaterials(buf)));
         }
         int villagerCount = buf.readVarInt();
         List<VillagerView> villagers = new ArrayList<>();
@@ -69,6 +76,15 @@ public record ProjectSyncPayload(int containerId, String header, String message,
                     buf.readVarInt()));
         }
         return new ProjectSyncPayload(containerId, header, message, projects, villagers);
+    }
+
+    private static List<MaterialView> readMaterials(FriendlyByteBuf buf) {
+        int count = buf.readVarInt();
+        List<MaterialView> out = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            out.add(new MaterialView(buf.readResourceLocation(), buf.readVarInt(), buf.readVarInt()));
+        }
+        return out;
     }
 
     private static String shorten(String text, int max) {

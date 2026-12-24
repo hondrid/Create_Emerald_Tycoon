@@ -136,13 +136,16 @@ public final class VillagerCare {
     public static void updateVillageModifiers(VillageEconomy economy, List<Villager> villagers) {
         float hurt = 0.0f;
         float food = 0.0f;
+        float joy = 0.0f;
         for (Villager villager : villagers) {
             hurt += villager.getPersistentData().getFloat(HURT);
             food += mealBonus(lastMealTier(villager));
+            joy += VillagerWishes.comfortBonus(villager, VillagerWishes.today(villager.level()));
         }
         int count = Math.max(1, villagers.size());
         float weight = EmeraldTycoonConfig.HEALTH_COMFORT_PENALTY.get().floatValue();
-        economy.setCareModifiers(hurt / count * weight, food / count);
+        // Good food and villagers delighted by a granted wish both lift the village's comfort
+        economy.setCareModifiers(hurt / count * weight, (food + joy) / count);
     }
 
     // ------------------------------------------------------------------ litter

@@ -1,0 +1,152 @@
+{
+  "specials": [
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:unbreaking": 3
+      },
+      "tier": 2,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:efficiency": 5
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:fortune": 3
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:sharpness": 5
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:protection": 4
+      },
+      "tier": 3,
+      "days": 1,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:silk_touch": 1
+      },
+      "tier": 4,
+      "days": 2,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 9
+        }
+      ]
+    },
+    {
+      "item": "minecraft:enchanted_book",
+      "enchantments": {
+        "minecraft:mending": 1
+      },
+      "tier": 5,
+      "days": 3,
+      "inputs": [
+        {
+          "item": "minecraft:book",
+          "amount": 1
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "amount": 15
+        }
+      ]
+    }
+  ],
+  "wishes": [
+    {
+      "item": "minecraft:book",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:paper",
+      "amount": 16,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:ink_sac",
+      "amount": 8,
+      "tier": 1
+    },
+    {
+      "item": "minecraft:lapis_lazuli",
+      "amount": 16,
+      "tier": 2
+    }
+  ]
+}

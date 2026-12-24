@@ -99,7 +99,7 @@ public class ImportBlockEntity extends BlockEntity {
 
         Sale sale = new Sale(level, economy,
                 BiomePriceManager.resolve(level.getBiome(worldPosition)),
-                VillageMarketUpdater.scanVillageCensus(level, marketBE.getBlockPos()));
+                VillageMarketUpdater.recentCensus(level, marketBE.getBlockPos(), economy));
 
         sale.sellFrom(goods);
         if (source != null) {
@@ -143,7 +143,7 @@ public class ImportBlockEntity extends BlockEntity {
                 // Don't take anything we couldn't pay for in full
                 if (!coins.canAdd(MarketPricingEngine.calculateInputTotalFragments(
                         economy, preview, preview.getCount(), biomeMults, census))) {
-                    break;
+                    continue; // a cheaper item in a later slot may still fit
                 }
 
                 ItemStack extracted = handler.extractItem(slot, preview.getCount(), false);

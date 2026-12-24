@@ -10,6 +10,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 import javax.annotation.Nullable;
@@ -29,7 +31,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * One queued build. The block list is copied out of the schematic when it is added, so later changes to the file
@@ -42,8 +43,15 @@ public class Project {
 
     public record Step(Outcome outcome, @Nullable BlockPos pos, @Nullable BlockState state) {}
 
-    /** {@code missing} is what the rest of the build needs beyond current stock, or empty. */
-    public record Summary(int placed, int total, int obstructed, String missing) {}
+    /** One item the rest of the build still needs, and how much of it the village holds. */
+    public record Material(Item item, int need, int have) {
+        public int shortBy() {
+            return Math.max(0, need - have);
+        }
+    }
+
+    /** {@code materials} lists what is left to place, the largest shortages first. */
+    public record Summary(int placed, int total, int obstructed, List<Material> materials) {}
 
     private final UUID id;
     private final ItemStack schematic;
@@ -51,6 +59,8 @@ public class Project {
     private final List<Entry> plan;
     private final int skipped;
     private boolean complete;
+    @Nullable
+    private BoundingBox bounds;
 
     public Project(UUID id, ItemStack schematic, String name, List<Entry> plan, int skipped) {
         this.id = id;
@@ -69,8 +79,9 @@ public class Project {
     /**
      * Places the next block that can go in right now. If village stock can't pay for that block the project
      * stops there; it doesn't skip ahead to cheaper blocks.
+     * With {@code preview} nothing is placed or paid for; PLACED then means it could be.
      */
-    public Step placeNext(ServerLevel level, VillageEconomy economy) {
+    public Step placeNext(ServerLevel level, VillageEconomy economy, boolean preview) {
         if (complete) return new Step(Outcome.COMPLETE, null, null);
         boolean unfinished = false;
         for (Entry entry : plan) {
@@ -101,9 +112,12 @@ public class Project {
 
             BuildRules.Cost cost = BuildRules.cost(entry.state());
             if (cost == null) continue;
-            if (!economy.removeItemStock(BuiltInRegistries.ITEM.getKey(cost.item()), cost.count())) {
+            ResourceLocation item = BuiltInRegistries.ITEM.getKey(cost.item());
+            if (economy.getItemStock(item) < cost.count()) {
                 return new Step(Outcome.MISSING_MATERIAL, pos, state);
             }
+            if (preview) return new Step(Outcome.PLACED, pos, state);
+            economy.removeItemStock(item, cost.count());
             place(level, pos, state, second);
             complete = plan.stream().allMatch(e -> level.isLoaded(e.pos())
                     && level.getBlockState(e.pos()).is(e.state().getBlock()));
@@ -141,7 +155,7 @@ public class Project {
     }
 
     public Summary summarize(ServerLevel level, VillageEconomy economy) {
-        if (complete) return new Summary(plan.size(), plan.size(), 0, "");
+        if (complete) return new Summary(plan.size(), plan.size(), 0, List.of());
         int placed = 0;
         int obstructed = 0;
         Map<Item, Integer> needed = new LinkedHashMap<>();
@@ -160,14 +174,20 @@ public class Project {
             BuildRules.Cost cost = BuildRules.cost(entry.state());
             if (cost != null) needed.merge(cost.item(), cost.count(), Integer::sum);
         }
-        String missing = needed.entrySet().stream()
-                .map(e -> Map.entry(e.getKey(),
-                        e.getValue() - economy.getItemStock(BuiltInRegistries.ITEM.getKey(e.getKey()))))
-                .filter(e -> e.getValue() > 0)
-                .sorted(Comparator.comparing((Map.Entry<Item, Integer> e) -> e.getValue()).reversed())
-                .map(e -> e.getValue() + " " + e.getKey().getDescription().getString())
-                .collect(Collectors.joining(", "));
-        return new Summary(placed, plan.size(), obstructed, missing);
+        List<Material> materials = needed.entrySet().stream()
+                .map(e -> new Material(e.getKey(), e.getValue(),
+                        economy.getItemStock(BuiltInRegistries.ITEM.getKey(e.getKey()))))
+                .sorted(Comparator.comparingInt(Material::shortBy).thenComparingInt(Material::need).reversed())
+                .toList();
+        return new Summary(placed, plan.size(), obstructed, materials);
+    }
+
+    /** The box around the whole structure. */
+    public BoundingBox bounds() {
+        if (bounds == null) {
+            bounds = BoundingBox.encapsulatingPositions(plan.stream().map(Entry::pos).toList()).orElseThrow();
+        }
+        return bounds;
     }
 
     public CompoundTag save(HolderLookup.Provider registries) {
